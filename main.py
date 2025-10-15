@@ -1,0 +1,531 @@
+import os
+import time
+import random
+from pathlib import Path
+from typing import Dict, Any
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torch.optim.lr_scheduler import SequentialLR, LinearLR, CosineAnnealingLR
+from torch.utils.data import DataLoader
+from torchvision import transforms as T
+from torch.utils.data import Subset
+from tqdm import tqdm
+import wandb
+from sklearn.utils.class_weight import compute_class_weight
+import numpy as np
+from sklearn.metrics import f1_score, balanced_accuracy_score, accuracy_score
+from datetime import datetime
+from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
+from timm.data.transforms import str_to_pil_interp
+import json
+import random
+# --- your modules ---
+from dataset import GroupedVideoDataset, collate_videos,FixedMixStratifiedBatchSampler
+from models.model_vit import HicoTransfromer 
+from models.model import Hico1DCNN
+from models.model_vit_radon import HicoTransfromerRadon
+
+
+# =========================
+# Config
+# =========================
+torch.autograd.set_detect_anomaly(True)
+# if frozen bigger learning rate
+CFG: Dict[str, Any] = {
+    "use_wandb": False,
+    "project": "ultrasound-videos", 
+    "model": "transformer_with_radon",
+    "backbone":"hico",
+    "add_radon": True,
+
+    # "resume" : "/home/alya.almsouti/Desktop/Thesis/VideoWise/checkpoints/transformer_unfrozen/best.pt",
+    # data
+    "dataset_name": "ClassLabel_Less_New",
+    "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
+    "img_size": 224,
+    "num_classes": 5,
+    "max_len" : 150,
+
+    # training
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "epochs": 100,
+    "batch_size": 2,
+    "equal_batches": False,
+    "target_per_epoch": 200,  
+    "num_workers": 2,
+    "learning_rate": 1e-5,
+    "weight_decay": 0.01,
+    # "warmup_ratio": 0.1,     # 10% steps for warmup
+    "freeze_backbone": False,
+    "seed": 42,
+    "print_every": 50,
+    "patience": 25,      
+    "optimizer": "adamw",   # or "sgd"
+    "momentum": 0.9,        # used by SGD
+    "nesterov": True,   
+
+    "embedding_dim": 256,
+    "nhead": 1,
+    "num_layers": 1,        
+    "dim_feedforward": 512,
+    "dropout": 0.5,
+    "p_proj_dropout":0.5,
+    "p_cat_dropout" : 0.5,
+    "add_new_dropout_layer" : 0.5,
+    "state_dict_path": '/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth',
+
+    "save_dir": "./checkpoints",
+}
+
+WANDB_KEYS = [
+    "model", "max_len","backbone","add_radon",
+    "epochs", "batch_size", "num_workers", "learning_rate", "weight_decay","num_classes",
+    "freeze_backbone","target_per_epoch","equal_batches",
+    "embedding_dim", "nhead", "num_layers", "dim_feedforward", "dropout","p_proj_dropout","p_cat_dropout","add_new_dropout_layer",
+    "optimizer","momentum","nesterov"
+]
+wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
+# =========================
+# Utils
+# =========================
+def set_seed(seed: int):
+    random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.benchmark = True
+    torch.backends.cudnn.deterministic = False
+
+
+def save_checkpoint(state, is_best: bool, save_dir: str, exp_name:str, epoch):
+    save_dir = os.path.join(save_dir,exp_name)
+    Path(save_dir).mkdir(parents=True, exist_ok=True)
+    name = 'last'
+    if epoch is not None:
+        name = f'epoch_{epoch}'
+    last_path = os.path.join(save_dir, f"{name}.pt")
+    best_path = os.path.join(save_dir, "best.pt")
+    torch.save(state, last_path)
+    if is_best:
+        torch.save(state, best_path)
+    return last_path, (best_path if is_best else None)
+
+def count_trainable_params(model: nn.Module) -> int:
+    return sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+def _metrics_from_preds(all_labels, all_preds):
+    return {
+        "balanced_acc": balanced_accuracy_score(all_labels, all_preds),
+        "f1_macro": f1_score(all_labels, all_preds, average="macro", zero_division=0),
+        "f1_weighted": f1_score(all_labels, all_preds, average="weighted", zero_division=0),
+    }
+
+
+
+# =========================
+# Train / Val loops
+# =========================
+def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg):
+    model.train()
+    total_loss = 0.0
+    total_samples = 0
+
+    all_preds, all_labels = [], []
+
+    pbar = tqdm(loader, desc="Train", leave=False)
+    for step, batch in enumerate(pbar, 1):
+        images = batch[0].to(device, non_blocking=True)
+        labels = batch[2].to(device, non_blocking=True)
+        attn_mask = batch[3].to(device, non_blocking=True)
+
+        assert torch.isfinite(images).all(), "NaN/Inf in images"
+        assert torch.isfinite(attn_mask).all(), "NaN/Inf in attn_mask"
+        assert labels.dtype == torch.long
+        assert 0 <= labels.min() and labels.max() < cfg["num_classes"]
+
+        optimizer.zero_grad(set_to_none=True)
+
+        if cfg['add_radon']:
+            
+            radon_values = batch[-1].to(device, non_blocking=True)
+            logits = model(images,radon_values, attn_mask)
+        else:
+            logits = model(images, attn_mask)
+        if not torch.isfinite(logits).all():
+            print("Non-finite logits! Investigate attention/masking.")
+            raise SystemExit
+        loss = criterion(logits, labels)
+        if not torch.isfinite(loss):
+            print("Non-finite loss! Check class weights and logits distribution.")
+            raise SystemExit
+        loss.backward()
+        # torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
+
+
+        bs = labels.size(0)
+        total_loss += loss.item() * bs
+        total_samples += bs
+        preds = logits.argmax(dim=1)
+        all_preds.extend(preds.detach().cpu().tolist())
+        all_labels.extend(labels.detach().cpu().tolist())
+
+        if step % cfg["print_every"] == 0:
+            pbar.set_postfix({
+                "loss": f"{total_loss/total_samples:.4f}",
+                "lr": f"{optimizer.param_groups[0]['lr']:.2e}",
+            })
+
+    if scheduler is not None:
+        scheduler.step()
+    indices = random.sample(range(len(all_preds)), 50)
+    print('[IN TRAIN] unique predictions: ', np.unique(np.array(all_preds)))
+    print('[IN TRAIN] predictions: ',[all_preds[i] for i in indices])
+    print('[IN TRAIN] labels: ',[all_labels[i] for i in indices])
+
+    epoch_loss = total_loss / max(1, total_samples)
+    m = _metrics_from_preds(all_labels, all_preds)
+    return {
+        "loss": epoch_loss,
+        "balanced_acc": m["balanced_acc"],
+        "f1_macro": m["f1_macro"],
+        "f1_weighted": m["f1_weighted"],
+    }
+
+@torch.no_grad()
+def validate_one_epoch(model, loader, criterion, device, cfg):
+    model.eval()
+    total_loss = 0.0
+    total_samples = 0
+
+    all_preds, all_labels = [], []
+
+    pbar = tqdm(loader, desc="Val", leave=False)
+    for batch in pbar:
+        images = batch[0].to(device, non_blocking=True)
+        labels = batch[2].to(device, non_blocking=True)
+        attn_mask = batch[3].to(device, non_blocking=True)
+
+
+        logits = model(images, attn_mask)
+        loss = criterion(logits, labels)
+        
+
+        bs = labels.size(0)
+        total_loss += loss.item() * bs
+        total_samples += bs
+
+        preds = logits.argmax(dim=1)
+        all_preds.extend(preds.detach().cpu().tolist())
+        all_labels.extend(labels.detach().cpu().tolist())
+
+    epoch_loss = total_loss / max(1, total_samples)
+    indices = random.sample(range(len(all_preds)), 50)
+    print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
+    print('[IN VAL] predictions: ', [all_preds[i] for i in indices])
+    print('[IN VAL] labels: ', [all_labels[i] for i in indices])
+    m = _metrics_from_preds(all_labels, all_preds)
+    return {
+        "loss": epoch_loss,
+        "balanced_acc": m["balanced_acc"],
+        "f1_macro": m["f1_macro"],
+        "f1_weighted": m["f1_weighted"],
+    }
+
+
+def add_speckle_noise(tensor, mean=0.0, std=0.1):
+    noise = torch.randn_like(tensor) * std
+    return tensor + tensor * noise
+
+def apply_tgc(image, n_lines=4, sigma_strength=0.05):
+    """Simulate Time Gain Compensation"""
+    h, w = image.shape[1], image.shape[2]
+    y = torch.arange(0, h).float().unsqueeze(1).repeat(1, w)
+    tgc_filter = torch.zeros_like(y)
+
+    sigma = h / (n_lines - 1)
+    for i in range(n_lines):
+        darkness = abs(torch.randn(1).item() * sigma_strength)
+        mu = i * sigma
+        tgc_filter += torch.exp(-((y - mu) ** 2) / (2 * (sigma / 2) ** 2)) * darkness
+
+    tgc_filter = tgc_filter.unsqueeze(0).expand_as(image)
+    return image + tgc_filter
+
+# =========================
+# Main
+# =========================
+def main():
+    cfg = CFG
+    run_name = f"{cfg['model']}_{cfg['backbone']}_{'frozen' if cfg['freeze_backbone'] else 'unfrozen'}_{cfg['optimizer']}"
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    exp_name = f"{run_name}_{timestamp}"
+
+    set_seed(cfg["seed"])
+    device = torch.device(cfg["device"])
+    print(f"Using device: {device}")
+
+
+    # datasets / loaders
+    # train_transforms = T.Compose(
+    #         [
+    #             T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+    #             T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
+    #             T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.5, 1.0))], p=0.8), 
+    #             T.RandomHorizontalFlip(0.5),
+    #             T.RandomApply([T.RandomRotation(degrees=60)], p=0.8),
+                
+    #             T.RandomAdjustSharpness(sharpness_factor=1.5, p=0.5),
+    #             T.ToTensor(),
+    #             T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.5 else x),
+    #             T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
+    #         ]
+    # )
+    train_transforms = T.Compose(
+            [
+                T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+                T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
+                T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.3, 1.0))], p=0.8), 
+                T.RandomHorizontalFlip(0.5),
+                T.RandomApply([T.RandomRotation(degrees=75)], p=0.8),
+                T.RandomApply([T.ColorJitter(brightness=0.2, contrast=(0.9, 1.1))], p = 0.5),
+                T.RandomAdjustSharpness(sharpness_factor=1.5, p=0.8),
+                T.ToTensor(),
+                T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
+                T.Lambda(lambda x: apply_tgc(x) if random.random() < 0.5 else x),
+                T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
+            ]
+    )
+    val_transforms = T.Compose(
+        [
+            T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+            T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
+            T.ToTensor(),
+            T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
+        ]
+    )
+    train_set = GroupedVideoDataset(os.path.join(cfg["dataset_root"], "train"),cfg["max_len"],cfg['num_classes'],cfg['add_radon'], transform=train_transforms)
+    val_set   = GroupedVideoDataset(os.path.join(cfg["dataset_root"], "val"), cfg["max_len"],cfg['num_classes'], cfg['add_radon'], transform=val_transforms)
+
+    if cfg['equal_batches']:
+        per_batch = cfg['batch_size'] // cfg['num_classes']
+        batch_sampler = FixedMixStratifiedBatchSampler(
+            labels=train_set.labels, num_classes=cfg['num_classes'],
+            per_batch=per_batch, target=cfg['target_per_epoch'],
+            window_class=0, shuffle_within=True, seed=cfg['seed']
+        )
+        train_loader = DataLoader(
+            train_set,
+            batch_sampler=batch_sampler,  
+            collate_fn=collate_videos,
+            num_workers=cfg['num_workers'],
+            pin_memory=True,
+            drop_last=False,
+        )
+    else:
+        train_loader = DataLoader(
+            train_set,
+            batch_size=cfg["batch_size"],
+            shuffle=True,
+            num_workers=cfg["num_workers"],
+            collate_fn=collate_videos,
+            pin_memory=True,
+            drop_last=False,
+        )
+    val_loader = DataLoader(
+        val_set,
+        batch_size=cfg["batch_size"],
+        shuffle=False,
+        num_workers=cfg["num_workers"],
+        collate_fn=collate_videos,
+        pin_memory=True,
+        drop_last=False,
+    )
+    
+    # model
+    if cfg["model"] == 'transformer':
+        model = HicoTransfromer(
+            state_dict_path=cfg["state_dict_path"],
+            embedding_dim=cfg["embedding_dim"],
+            num_classes=cfg["num_classes"],
+            nhead=cfg["nhead"],
+            num_layers=cfg["num_layers"],
+            dim_feedforward=cfg["dim_feedforward"],
+            dropout=cfg["dropout"],
+            freeze_image_encoder = cfg["freeze_backbone"],
+            backbone=cfg['backbone'],
+            add_new_dropout_layer=cfg["add_new_dropout_layer"],
+            p_proj=cfg["p_proj_dropout"],
+            p_cat=cfg["p_cat_dropout"]
+        )
+    elif cfg["model"] == 'transformer_with_radon':
+        model = HicoTransfromerRadon(
+            state_dict_path=cfg["state_dict_path"],
+            embedding_dim=cfg["embedding_dim"],
+            num_classes=cfg["num_classes"],
+            nhead=cfg["nhead"],
+            num_layers=cfg["num_layers"],
+            dim_feedforward=cfg["dim_feedforward"],
+            dropout=cfg["dropout"],
+            freeze_image_encoder = cfg["freeze_backbone"],
+            backbone=cfg['backbone'],
+            add_new_dropout_layer=cfg["add_new_dropout_layer"],
+            p_proj=cfg["p_proj_dropout"],
+            p_cat=cfg["p_cat_dropout"]
+        )
+    elif cfg["model"] == '1dcnn':
+        model = Hico1DCNN(
+            embedding_dim=cfg["embedding_dim"],
+            num_classes=cfg["num_classes"],
+            freeze_image_encoder=cfg["freeze_backbone"]
+        )
+    # print(model)
+    # return
+    model.to(device)
+    print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
+
+    # loss / optimizer
+    if "class_weights" not in cfg and not cfg['equal_batches']:
+        labels = train_set.labels
+        class_weights_np = compute_class_weight(
+            class_weight="balanced",
+            classes=np.unique(labels),
+            y=np.array(labels),
+        )
+        cfg["class_weights"] = class_weights_np.tolist()  
+        print(f"Computed class weights: {cfg['class_weights']}")
+
+    if cfg['equal_batches']:
+        criterion = nn.CrossEntropyLoss()
+    else:
+        class_weights_tensor = torch.tensor(cfg["class_weights"], dtype=torch.float32, device=device)
+        criterion = nn.CrossEntropyLoss(weight=class_weights_tensor)
+
+    val_criterion = nn.CrossEntropyLoss()
+    trainable_params = filter(lambda p: p.requires_grad, model.parameters())
+    
+    opt_name = cfg.get("optimizer", "adamw").lower()
+    if opt_name == "sgd":
+        optimizer = optim.SGD(
+            trainable_params,
+            lr=cfg["learning_rate"],
+            momentum=cfg.get("momentum", 0.9),
+            weight_decay=cfg["weight_decay"],
+            nesterov=cfg.get("nesterov", True),
+        )
+    elif opt_name == "adamw":
+        optimizer = optim.AdamW(
+            trainable_params,
+            lr=cfg["learning_rate"],
+            weight_decay=cfg["weight_decay"],
+        )
+    elif opt_name == 'lion':
+        from lion_pytorch import Lion
+        optimizer = Lion(trainable_params, betas=cfg.get("betas", (0.9, 0.99)))
+    # per-step scheduler: warmup -> cosine
+    # total_steps = cfg["epochs"] * max(1, len(train_loader))
+    # warmup_steps = max(1, int(cfg["warmup_ratio"] * total_steps))
+    # main_steps = max(1, total_steps - warmup_steps)
+    total_steps = cfg["epochs"] * max(1, len(train_loader))
+    # warmup = LinearLR(optimizer, start_factor=1e-3, end_factor=1.0, total_iters=warmup_steps)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max= cfg["epochs"], eta_min=cfg["learning_rate"] * 0.1)
+    # scheduler = SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[warmup_steps])
+
+
+    # --- wandb init ---
+    if cfg["use_wandb"]:
+        wandb.init(project=cfg["project"], entity = "alya-almsouti-mbzuai", name=run_name, config=wandb_cfg)
+        wandb.define_metric("epoch")
+        wandb.define_metric("train/*", step_metric="epoch")
+        wandb.define_metric("val/*", step_metric="epoch")
+    # training
+    start_epoch = 0
+    best_f1 = float("-inf")
+    history = {"train_loss": [], "train_f1": [], "val_loss": [], "val_f1": []}
+    epochs_no_improve = 0
+
+    resume_path = cfg.get("resume")
+    if resume_path and os.path.isfile(resume_path):
+        ckpt = torch.load(resume_path, map_location=device)
+        model.load_state_dict(ckpt["model_state"], strict=False)
+        optimizer.load_state_dict(ckpt["optimizer_state"])
+        scheduler.load_state_dict(ckpt["scheduler_state"])
+        start_epoch = ckpt.get("epoch", 0)
+        history = ckpt.get("history", history)
+        best_f1 = max(best_f1, max(history.get("val_f1", [-float("inf")])))
+        print(f"Resumed from: {resume_path} (epoch {start_epoch})")
+
+
+
+    for epoch in range(start_epoch + 1, cfg["epochs"] + 1):
+        print(f"\nEpoch {epoch}/{cfg['epochs']} (lr={optimizer.param_groups[0]['lr']:.2e})")
+        start = time.time()
+        train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, scheduler, device, cfg)
+        val_metrics = validate_one_epoch(model, val_loader, val_criterion, device, cfg)
+
+        history["train_loss"].append(train_metrics['loss'])
+        history["train_f1"].append(train_metrics['f1_macro'])
+        history["val_loss"].append(val_metrics['loss'])
+        history["val_f1"].append(val_metrics['f1_macro'])
+
+        elapsed = time.time() - start
+        print(f"Epoch {epoch} | {elapsed/60:.1f}m | "
+              f"train: loss {train_metrics['loss']:.4f}, f1 {train_metrics['f1_macro']} | "
+              f"val: loss {val_metrics['loss']:.4f}, f1 {val_metrics['f1_macro']:.4f}")
+
+        # wandb log
+        if cfg["use_wandb"]:
+            wandb.log({
+                "epoch": epoch,
+                **{f"train/{k}": v for k, v in train_metrics.items()},
+                **{f"val/{k}": v for k, v in val_metrics.items()},
+                "lr": optimizer.param_groups[0]["lr"],
+            })
+
+        # save checkpoints
+        state = {
+            "epoch": epoch,
+            "model_state": model.state_dict(),
+            "optimizer_state": optimizer.state_dict(),
+            "scheduler_state": scheduler.state_dict(),
+            "cfg": cfg,
+            "history": history,
+        }
+        val_f1 = val_metrics['f1_macro']
+        is_best = val_f1 > best_f1
+        best_path = None
+        if is_best:
+            best_f1 = val_f1
+            epochs_no_improve = 0
+            print("✓ New best model!")
+        else:
+            epochs_no_improve += 1
+        epoch_pass = None
+        if epoch in [1, 5, 10, 30]:
+            epoch_pass = epoch
+        
+        last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"], exp_name, epoch_pass)
+
+        # optionally sync to wandb cloud
+        if best_path and cfg["use_wandb"]:
+            wandb.save(best_path)
+
+        # early stopping
+        if epochs_no_improve >= cfg["patience"]:
+            print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
+            break
+
+    print("Training finished.")
+    config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
+    Path(os.path.dirname(config_path)).mkdir(parents=True, exist_ok=True)
+    with open(config_path, "w") as f:
+        json.dump(cfg, f, indent=4)
+    print(f"Config saved to {config_path}")
+
+    if cfg["use_wandb"]:
+        wandb.finish()
+
+
+if __name__ == "__main__":
+    main()
