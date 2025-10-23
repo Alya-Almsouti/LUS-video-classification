@@ -134,7 +134,7 @@ class HicoTransfromer(nn.Module):
         if self.backbone == 'resnet50_projected' or self.backbone == 'usfm_projected':
             frame_embeddings = self.proj(frame_embeddings)
         frame_embeddings = frame_embeddings.reshape(batch_size, num_frames, -1)  # (batch size,frames,embedding dim)
-        return frame_embeddings
+
         z = self.posenc(frame_embeddings)                      # (B, T, D)
 
         cls_tokens = self.cls_token.expand(batch_size, -1, -1)         # (B, 1, D)

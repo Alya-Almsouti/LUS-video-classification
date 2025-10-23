@@ -24,6 +24,7 @@ from timm.data.transforms import str_to_pil_interp
 from dataset import GroupedVideoDataset, collate_videos
 from models.model_vit import HicoTransfromer
 from models.model import Hico1DCNN
+from models.model_vit_radon import HicoTransfromerRadon
 
 from tqdm import tqdm
 
@@ -65,7 +66,7 @@ def main():
         "--maxlen", type=int, default=25, help="Dataset maxlen"
     )
     parser.add_argument(
-        "--multiple_passes", type=bool, default=True,
+        "--multiple_passes", type=bool, default=False,
     )
 
     args = parser.parse_args()
@@ -103,8 +104,8 @@ def main():
 
     # Dataset + loader
     test_tf = build_transforms(args.img_size)
-    test_set = GroupedVideoDataset(test_dir, args.max_len,num_classes=args.num_classes, transform=test_tf)
-    
+    test_set = GroupedVideoDataset(test_dir, args.max_len,num_classes=args.num_classes, transform=test_tf, get_radon=args.add_radon)
+    print('set len: ', len(test_set))
     if args.multiple_passes:
         test_set_k = MultiSampleWrapper(test_set, K)
         test_loader = torch.utils.data.DataLoader(
@@ -139,6 +140,22 @@ def main():
             freeze_image_encoder=args.freeze_backbone,
             backbone=args.backbone,
             add_new_dropout_layer=args.add_new_dropout_layer
+        )
+    elif args.model == 'transformer_with_radon':
+        model = HicoTransfromerRadon(
+            state_dict_path=cfg["state_dict_path"],
+            embedding_dim=cfg["embedding_dim"],
+            num_classes=cfg["num_classes"],
+            nhead=cfg["nhead"],
+            num_layers=cfg["num_layers"],
+            dim_feedforward=cfg["dim_feedforward"],
+            dropout=cfg["dropout"],
+            freeze_image_encoder = cfg["freeze_backbone"],
+            backbone=cfg['backbone'],
+            add_new_dropout_layer=cfg["add_new_dropout_layer"],
+            p_proj=cfg["p_proj_dropout"],
+            p_cat=cfg["p_cat_dropout"],
+            use_separate_transformer=cfg['use_separate_transformer']
         )
     else:
         model = Hico1DCNN(
@@ -192,7 +209,12 @@ def main():
             labels = batch[2].to(device, non_blocking=True)
             attn_mask = batch[3].to(device, non_blocking=True)
 
-        logits = model(images, attn_mask)
+        if args.add_radon == True:
+            radon_values = batch[-1].to(device, non_blocking=True)
+            logits = model(images,radon_values, attn_mask)
+        else:
+            logits = model(images, attn_mask)
+
         preds = logits.argmax(dim=1)
         # print(preds)
 
@@ -226,17 +248,18 @@ def main():
             all_preds.extend(preds.detach().cpu().tolist())
             all_labels.extend(labels.detach().cpu().tolist())
 
-    data = {
-        "completely_correct": completely_correct,
-        "majority_correct": majority_correct,
-        "minority_correct": minority_correct,
-        "completely_incorrect": completely_incorrect,
-    }
+    if args.multiple_passes:
+        data = {
+            "completely_correct": completely_correct,
+            "majority_correct": majority_correct,
+            "minority_correct": minority_correct,
+            "completely_incorrect": completely_incorrect,
+        }
 
-    # Save to disk
-    json_path = os.path.join(args.out_dir, "results.json")
-    with open(json_path, "w") as f:
-        json.dump(data, f, indent=4)
+        # Save to disk
+        json_path = os.path.join(args.out_dir, "results.json")
+        with open(json_path, "w") as f:
+            json.dump(data, f, indent=4)
 
     all_preds = np.array(all_preds)
     all_labels = np.array(all_labels)

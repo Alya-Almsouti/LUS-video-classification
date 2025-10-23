@@ -9,52 +9,52 @@ from torch.nn.utils.rnn import pad_sequence
 import random
 from sklearn.model_selection import StratifiedKFold
 from typing import Iterable, List, Sequence, Optional, Dict
-
-
+import pandas as pd
+from torchvision import transforms as T
+from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
+from timm.data.transforms import str_to_pil_interp
+from torch.utils.data import DataLoader
 class GroupedVideoDataset(Dataset):
-    def __init__(self, root_dir, max_len=750, num_classes=5,get_radon=False,transform=None):
-        self.root_dir = root_dir
-        self.transform = transform
-        self.video_to_frames = defaultdict(list)
-        self.video_labels = {}
-        self.class_to_idx = {cls_name: idx for idx, cls_name in enumerate(sorted(os.listdir(self.root_dir)))}
-
-        if num_classes == 4 or num_classes == 2:
-            del self.class_to_idx['4']
-        if num_classes == 3:
-            del self.class_to_idx['4']
-            del self.class_to_idx['0']
-            mapping = {'1': 0, '2': 1, '3': 2}
-            self.class_to_idx = {cls_name: mapping[cls_name] for cls_name in self.class_to_idx if cls_name in mapping}
+    def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,return_radon=False,transform=None):
+        self.patient_vid_ids_with_labels = []
+        for row in labels_df.itertuples(index=False):
+            if row.Patient_Zone_ID.split("_")[0] in patinets_list:
+                self.patient_vid_ids_with_labels.append((row.Patient_Zone_ID, row.label))
+        # print('REMOVE me!')
+        # self.patient_vid_ids_with_labels = self.patient_vid_ids_with_labels[:100]
+        self.root_dir=root_dir
+        self.labels = [x for _, x in self.patient_vid_ids_with_labels]
         self.max_len = max_len
-        for cls_name in self.class_to_idx:
-            class_dir = os.path.join(self.root_dir, cls_name)
-            for fname in sorted(os.listdir(class_dir)):
-                video_id = '_'.join(fname.split('_')[:2])
-                full_path = os.path.join(class_dir, fname)
-                self.video_to_frames[video_id].append(full_path)
-                if video_id not in self.video_labels:
-                    label = self.class_to_idx[cls_name]
-                    if num_classes==2:
-                        label = label if label == 0 else 1
-                    self.video_labels[video_id] = label
-
-        self.video_ids = list(self.video_to_frames.keys())
-        self.labels = [self.video_labels[vid] for vid in self.video_ids]
-
-        self.get_radon = get_radon
-        if self.get_radon:
-            self.data_set_name = os.path.basename(os.path.dirname(self.root_dir))
-            self.radon_dataset_name = self.data_set_name+'_Radon'
+        self.return_radon = return_radon
+        self.transform = transform
 
     def __len__(self):
-        return len(self.video_ids)
+        return len(self.patient_vid_ids_with_labels)
 
     def __getitem__(self, idx):
-        video_id = self.video_ids[idx]
+        patient_zone_id, label = self.patient_vid_ids_with_labels[idx]
+        patient_zone_id_splits =patient_zone_id.split("_")
+        frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
+        frame_paths = self.get_gaussian_distributed_frames(os.listdir(frames_folder))
+
+        frames = []
+        for path in frame_paths:
+            img = Image.open(os.path.join(frames_folder,path)).convert('RGB')
+            if self.transform:
+                img = self.transform(img)
+            frames.append(img)
+        frames_tensor = torch.stack(frames)  # (T, C, H, W)
+
+        if self.return_radon:
+            radons = []
+            print('ok')
+            return frames_tensor, radons, label, patient_zone_id
+        return frames_tensor, label, patient_zone_id
+    
+    def get_gaussian_distributed_frames(self, frame_paths):
         frame_paths = sorted(
-            self.video_to_frames[video_id],
-            key=lambda x: int(x.split('/')[-1].split("frame")[-1].split(".")[0])
+            frame_paths,
+            key=lambda x: int(x.split(".")[0].split('_')[-1])
         )
         n = len(frame_paths)
         if n > self.max_len:
@@ -67,31 +67,11 @@ class GroupedVideoDataset(Dataset):
             weights /= weights.sum()
             rng = np.random.default_rng()
             chosen = np.sort(rng.choice(n, self.max_len, replace=False, p=weights))
-            frame_paths = [frame_paths[i] for i in chosen]
-            
-            
-
-        label = self.video_labels[video_id]
-        frames = []
-        radon_values = []
-        for path in frame_paths:
-            img = Image.open(path).convert('RGB')
-            if self.transform:
-                img = self.transform(img)
-            frames.append(img)
-            
-        
-        frames_tensor = torch.stack(frames)  # (T, C, H, W)
-        if self.get_radon:
-            radon_values = []
-            for path in frame_paths:
-                radon_values.append(self.get_radon_values_from_sinogram(path))
-            radon_values_tensor = torch.stack(radon_values)
-            return frames_tensor, radon_values_tensor, label, video_id
-        
-        return frames_tensor, label, video_id
+            frame_paths = [frame_paths[i] for i in chosen]  
+        return frame_paths
 
     def get_radon_values_from_sinogram(self, path, angle_min = 130, angle_max = 230):
+        # TODO change it tho do want i wand
         sinogram_path = path.replace(self.data_set_name, self.radon_dataset_name)
         sinogram = np.array(Image.open(sinogram_path))
         n_angles = sinogram.shape[1]
@@ -135,39 +115,6 @@ def collate_videos(batch):
         radon_values_padded =  pad_sequence(radon_values, batch_first=True)
         return videos_padded, lengths, labels, attn_mask, list(ids), radon_values_padded
     return videos_padded, lengths, labels, attn_mask, list(ids)
-
-
-
-
-    # def __getitem__(self, idx):
-    #     video_id = self.video_ids[idx]
-    #     frame_paths = sorted(
-    #         self.video_to_frames[video_id],
-    #         key=lambda x: int(x.split('/')[-1].split("frame")[-1].split(".")[0])
-    #     )
-    #     n = len(frame_paths)
-    #     m = self.max_len
-    #     if n > m:
-    #         start = m//2
-    #         end = n - m//2
-    #         mu = (start + end) / 2          
-    #         sigma = 25          
-    #         rand_num = int(round(random.gauss(mu, sigma)))
-    #         rand_num = max(start, min(end, rand_num))
-    #         frames_start = rand_num - m//2
-    #         frames_end = rand_num + m//2
-    #         frame_paths = frame_paths[frames_start:frames_end]
-
-    #     label = self.video_labels[video_id]
-    #     frames = []
-    #     for path in frame_paths:
-    #         img = Image.open(path).convert('RGB')
-    #         if self.transform:
-    #             img = self.transform(img)
-    #         frames.append(img)
-        
-    #     frames_tensor = torch.stack(frames)  # (T, C, H, W)
-    #     return frames_tensor, label, video_id
 
 
 class FixedMixStratifiedBatchSampler:
@@ -247,3 +194,38 @@ class FixedMixStratifiedBatchSampler:
             yield batch
 
         self.epoch += 1
+
+if __name__ == "__main__":
+    splits_dir = '/l/users/alya.almsouti/Ultrasound/5_Classes'
+    root_dir='/l/users/alya.almsouti/Ultrasound/Lung_Database_Frames'
+    labels_csv_path = os.path.join(splits_dir, 'data_patient_zone_with_labels.csv')
+    csv_file_path = os.path.join(splits_dir, 'splits.csv')
+    csv_file = pd.read_csv(csv_file_path)
+    labels_df = pd.read_csv(labels_csv_path)
+    val_transforms = T.Compose(
+        [
+            T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+            T.Resize((224,224),interpolation=str_to_pil_interp('bicubic'),),
+            T.ToTensor(),
+            T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
+        ]
+    )
+    for split in range(0, 5):
+        train_set_ids = csv_file[csv_file['split'] != split]['Patient_ID'].tolist()
+        val_set_ids = csv_file[csv_file['split'] == split]['Patient_ID'].tolist()
+        
+        train_set = GroupedVideoDataset(root_dir,train_set_ids,labels_df, transform=val_transforms)
+        val_set = GroupedVideoDataset(root_dir,val_set_ids,labels_df, transform=val_transforms)
+        train_loader = DataLoader(
+            train_set,
+            batch_size=2,
+            shuffle=True,
+            num_workers=1,
+            collate_fn=collate_videos,
+            pin_memory=True,
+            drop_last=False,
+        )
+        # val loader
+        print(len(train_set))
+        print(len(val_set))
+        print('-'*70)

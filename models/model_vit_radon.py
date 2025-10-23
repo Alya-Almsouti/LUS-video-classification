@@ -33,16 +33,24 @@ class SinusoidalPositionalEncoding(nn.Module):
 
 
 class HicoTransfromerRadon(nn.Module):
-    def __init__(self,state_dict_path, embedding_dim=256, num_classes=5, nhead = 4, num_layers = 4, dim_feedforward = 512, dropout = 0.1, freeze_image_encoder=False, backbone='resnet50', add_new_dropout_layer=False, p_proj=0.3, p_cat=0.5):
+    def __init__(self, state_dict_path, embedding_dim=256, num_classes=5,
+                 nhead=4, num_layers=4, dim_feedforward=512, dropout=0.1,
+                 freeze_image_encoder=False, backbone='resnet50',
+                 add_new_dropout_layer=False, p_proj=0.3, p_cat=0.5,
+                 use_separate_transformer=False):
         super(HicoTransfromerRadon, self).__init__()
 
-        self.backbone=backbone
-        self._init_image_encoder(embedding_dim,state_dict_path, p_proj, p_cat)
+        self.backbone = backbone
+        self.use_separate_transformer = use_separate_transformer
+        
+        # === IMAGE ENCODER ==============================
+        self._init_image_encoder(embedding_dim, state_dict_path, p_proj, p_cat)
 
         if backbone == 'resnet50_projected':
             self.proj = nn.Linear(2048, embedding_dim)
         if backbone == 'usfm_projected':
             self.proj = nn.Linear(768, embedding_dim)
+
         if backbone == 'resnet50':
             embedding_dim = 2048
             dim_feedforward = 4096
@@ -50,38 +58,67 @@ class HicoTransfromerRadon(nn.Module):
             embedding_dim = 768
             dim_feedforward = 1536
 
+        self.img_dim = embedding_dim
+
+        # === RADON ENCODER ==============================
         self.radon_in, self.radon_out = 201, 32
+
         self.radon_mlp = nn.Sequential(
             nn.Linear(self.radon_in, 64),
             nn.ReLU(inplace=True),
             nn.Linear(64, self.radon_out)
         )
 
-        self.posenc = SinusoidalPositionalEncoding(embedding_dim + self.radon_out)
+        if use_separate_transformer:
+            # === SEPARATE TRANSFORMER MODE ==========================
+            # Image transformer
+            self.img_posenc = SinusoidalPositionalEncoding(self.img_dim)
+            self.img_cls_token = nn.Parameter(torch.zeros(1, 1, self.img_dim))
+            img_enc_layer = nn.TransformerEncoderLayer(
+                d_model=self.img_dim, nhead=nhead,
+                dim_feedforward=dim_feedforward,
+                dropout=dropout, batch_first=True, activation="gelu",
+            )
+            self.img_transformer = nn.TransformerEncoder(img_enc_layer, num_layers=num_layers)
+            self.img_norm = nn.LayerNorm(self.img_dim)
 
-        self.cls_token = nn.Parameter(torch.zeros(1, 1, embedding_dim + self.radon_out))
+            # Radon transformer
+            self.radon_posenc = SinusoidalPositionalEncoding(self.radon_out)
+            self.radon_cls_token = nn.Parameter(torch.zeros(1, 1, self.radon_out))
+            radon_enc_layer = nn.TransformerEncoderLayer(
+                d_model=self.radon_out, nhead=max(1, nhead // 2),
+                dim_feedforward=max(128, 4 * self.radon_out),
+                dropout=dropout, batch_first=True, activation="gelu",
+            )
+            self.radon_transformer = nn.TransformerEncoder(
+                radon_enc_layer, num_layers=max(1, num_layers // 2)
+            )
+            self.radon_norm = nn.LayerNorm(self.radon_out)
 
-        enc_layer = nn.TransformerEncoderLayer(
-            d_model=embedding_dim + self.radon_out, nhead=nhead,
-            dim_feedforward=dim_feedforward,
-            dropout=dropout, batch_first=True,
-            activation="gelu",
-        )
-        
-        self.transformer = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
+            head_in = self.img_dim + self.radon_out
 
-        self.norm = nn.LayerNorm(embedding_dim + self.radon_out)
-
-
-        if add_new_dropout_layer!=0:
-            self.head = nn.Sequential(               
-            nn.Dropout(p=add_new_dropout_layer),
-            nn.Linear(embedding_dim + self.radon_out, num_classes)
-        )
         else:
-            self.head = nn.Linear(embedding_dim + self.radon_out, num_classes)
-        
+            # === ORIGINAL SINGLE TRANSFORMER MODE ===================
+            total_dim = embedding_dim + self.radon_out
+            self.posenc = SinusoidalPositionalEncoding(total_dim)
+            self.cls_token = nn.Parameter(torch.zeros(1, 1, total_dim))
+            enc_layer = nn.TransformerEncoderLayer(
+                d_model=total_dim, nhead=nhead,
+                dim_feedforward=dim_feedforward,
+                dropout=dropout, batch_first=True, activation="gelu",
+            )
+            self.transformer = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
+            self.norm = nn.LayerNorm(total_dim)
+            head_in = total_dim
 
+        # === CLASSIFIER =============================================
+        if add_new_dropout_layer != 0:
+            self.head = nn.Sequential(nn.Dropout(p=add_new_dropout_layer),
+                                      nn.Linear(head_in, num_classes))
+        else:
+            self.head = nn.Linear(head_in, num_classes)
+
+        # === FREEZE ENCODER LOGIC (unchanged) =======================
         if freeze_image_encoder:
             for p in self.image_encoder.parameters():
                 p.requires_grad = False
@@ -96,8 +133,8 @@ class HicoTransfromerRadon(nn.Module):
                 for param in self.image_encoder.fc.parameters():
                     param.requires_grad = True
 
-        print('inside init model: embedding dim:', embedding_dim, 'forward dim:', dim_feedforward)
-
+        print(f"Initialized HicoTransformerRadon | separate={use_separate_transformer} "
+              f"| img_dim={self.img_dim} | radon_out={self.radon_out}")
     def _init_image_encoder(self, embedding_dim,state_dict_path,p_proj, p_cat):
         if self.backbone == 'hico':
             self.image_encoder = ResNetUSCL(embedding_dim,p_proj, p_cat)
@@ -139,38 +176,55 @@ class HicoTransfromerRadon(nn.Module):
 
         batch_size = x.size(0)
         num_frames = x.size(1)
+        key_padding = (attn_mask == 0)
+        cls_pad = torch.zeros(batch_size, 1, dtype=torch.bool, device=attn_mask.device)
+
+        # ---  frame feature extraction ------------------------
         x = x.reshape(-1, x.size(2), x.size(3), x.size(4)) # to (batch_size * num_frames, channels, height, width)
         frame_embeddings = self.image_encoder(x)
-
         if self.backbone == 'resnet50_projected' or self.backbone == 'usfm_projected':
             frame_embeddings = self.proj(frame_embeddings)
-
         frame_embeddings = frame_embeddings.reshape(batch_size, num_frames, -1)  # (batch size,frames,embedding dim)
 
-        # forward radon values through the mlp
+        # ---  radon features ----------------------------------
         radon_embeddings = self.radon_mlp(radon_vals)
 
-        # combine both embeddings:
-        frame_embeddings = torch.cat((frame_embeddings, radon_embeddings), dim=-1)
-        # print('concated embeddings: ', frame_embeddings.shape)
-        z = self.posenc(frame_embeddings)                      # (B, T, D)
+        if not self.use_separate_transformer:
+            # ---- ConCAT before transformers ----
+            combined = torch.cat((frame_embeddings, radon_embeddings), dim=-1) # (B, T, img_dim + radon_out)
+            z = self.posenc(combined)                                          # (B, T, img_dim + radon_out)
+            cls_tokens = self.cls_token.expand(batch_size, -1, -1)                     # (B, 1, img_dim + radon_out)
+            z = torch.cat([cls_tokens, z], dim=1)                                      # (B, T+1, img_dim + radon_out)
+            # Update key padding mask: add "valid" for CLS at front
+            key_padding_mask = torch.cat([cls_pad, key_padding], dim=1)           # (B, T+1)
+            # Encode with Transformer
+            z = self.transformer(z, src_key_padding_mask=key_padding_mask)             # (B, T+1, img_dim + radon_out)
+            vid_emb = self.norm(z[:, 0, :])                                            # (B, img_dim + radon_out)
+            logits = self.head(vid_emb)                                                # (B, num_classes)
+            return logits
+        else:
+            # ---- IMAGE STREAM ----
+            zi = self.img_posenc(frame_embeddings)                               # (B, T, img_dim)
+            cls_i = self.img_cls_token.expand(batch_size, -1, -1)                         # (B, 1, img_dim)
+            zi = torch.cat([cls_i, zi], dim=1)                                   # (B, T+1, img_dim)
+            key_padding_i = torch.cat([cls_pad, key_padding], dim=1)             # (B, T+1)
+            zi = self.img_transformer(zi, src_key_padding_mask=key_padding_i)    # (B, T+1, img_dim)
+            vid_emb = self.img_norm(zi[:, 0, :])                                 # (B, img_dim)
 
-        cls_tokens = self.cls_token.expand(batch_size, -1, -1)         # (B, 1, D)
-        z = torch.cat([cls_tokens, z], dim=1)                 # (B, T+1, D)
+            # ---- RADON STREAM ----
+            zr = self.radon_posenc(radon_embeddings)                             # (B, T, radon_out)
+            cls_r = self.radon_cls_token.expand(batch_size, 1, -1)                        # (B, 1, radon_out)
+            zr = torch.cat([cls_r, zr], dim=1)                                   # (B, T+1, radon_out)
+            key_padding_r = torch.cat([cls_pad, key_padding], dim=1)             # (B, T+1)
+            zr = self.radon_transformer(zr, src_key_padding_mask=key_padding_r)  # (B, T+1, radon_out)
+            rad_emb = self.radon_norm(zr[:, 0, :])                               # (B, radon_out)
 
-        # Update key padding mask: add "valid" for CLS at front
-        key_padding_mask = (attn_mask == 0)                   # (B, T)
-        cls_pad = torch.zeros(batch_size, 1, dtype=torch.bool, device=attn_mask.device)
-        key_padding_mask = torch.cat([cls_pad, key_padding_mask], dim=1) # (B, T+1)
-        # Encode with Transformer
-        z = self.transformer(z, src_key_padding_mask=key_padding_mask)  # (B, T+1, D)
-        vid_emb = self.norm(z[:, 0, :])                         # (B, D)
-
-        logits = self.head(vid_emb)                             # (B, num_classes)
-        return logits
+            # ---- FUSION + CLASSIFIER ----
+            fused = torch.cat([vid_emb, rad_emb], dim=-1)                        # (B, img_dim + radon_out)
+            logits = self.head(fused)                                            # (B, num_classes)
+            return logits
 
 
-   
 
 # from torch.cuda.amp import GradScaler, autocast
 # if __name__ == '__main__':
