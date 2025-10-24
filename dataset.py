@@ -15,6 +15,7 @@ from torchvision import transforms as T
 from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
 from torch.utils.data import DataLoader
+
 class GroupedVideoDataset(Dataset):
     def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,return_radon=False,transform=None):
         self.patient_vid_ids_with_labels = []
@@ -49,9 +50,13 @@ class GroupedVideoDataset(Dataset):
 
         if self.return_radon:
             radon_values =[]
-            for path in frame_paths:
-                radon_values.append(self.get_radon_values_from_sinogram(path))
-            return frames_tensor, radons, label, patient_zone_id
+            for i, path in enumerate(frame_paths):
+                img_path = os.path.join(frames_folder, path)
+                gray = cv2.cvtColor(cv2.resize(cv2.imread(img_path), (224, 224)), cv2.COLOR_BGR2GRAY)
+                radon_values.append(self.get_radon_values_from_sinogram(os.path.join(frames_folder,path),gray))
+            radon_values_tensor=torch.stack(radon_values)
+            return frames_tensor, radon_values_tensor, label, patient_zone_id
+
         return frames_tensor, label, patient_zone_id
     
     def get_gaussian_distributed_frames(self, frame_paths):
@@ -73,16 +78,18 @@ class GroupedVideoDataset(Dataset):
             frame_paths = [frame_paths[i] for i in chosen]  
         return frame_paths
 
-    def get_radon_values_from_sinogram(self, path):
+    def get_radon_values_from_sinogram(self, path, gray):
         sinogram_path = path.replace(self.data_set_name, self.data_set_name+'_Radon')
         a_peaks = get_peaks(sinogram_path=sinogram_path, angle_min=80, angle_max=100, top_k=2, threshold=0.75)
-        y_cut_value = get_cut_y_value(a_peaks)
+        y_cut_value = get_cut_y_value(a_peaks, gray)
         b_peaks = get_peaks(sinogram_path=sinogram_path, angle_min=130, angle_max=230, top_k=2, threshold=0.75)
 
-        return get_highest_five_lines(b_peaks, y_cut_value)
+        return get_highest_five_lines(b_peaks, y_cut_value, gray)
 
-def get_highest_five_lines(b_peaks, y_cut_value,max_lines=5):
+def get_highest_five_lines(b_peaks, y_cut_value, gray, max_lines=5, bin_deg=5):
     bin_data = {}
+    h, w = gray.shape[:2]
+    center = (w // 2, h // 2)
     for rho, theta_deg, val in b_peaks:
         theta_deg = 360-theta_deg
         theta = np.deg2rad(theta_deg)
@@ -95,11 +102,11 @@ def get_highest_five_lines(b_peaks, y_cut_value,max_lines=5):
         pt2 = (int(x0 - 1000 * (-b)), int(y0 - 1000 * (a)))
         
         # calculate mean intensity across that line.
-        mask = np.zeros_like(img[:,:,0], dtype=np.uint8)
+        mask = np.zeros((h, w), dtype=np.uint8)
         cv2.line(mask, pt1, pt2, 255, thickness=1)
 
         below_mask = np.zeros_like(mask, dtype=np.uint8)
-        below_mask[best_cut_y:, :] = 1
+        below_mask[y_cut_value:, :] = 1
         mask = (((mask == 255) & (below_mask == 1)) * 255).astype(np.uint8)
             
         line_intensity_mean = np.mean(gray[mask == 255])
@@ -111,7 +118,7 @@ def get_highest_five_lines(b_peaks, y_cut_value,max_lines=5):
     bin_results = []
     for bin_idx, vals in bin_data.items():
         mean_val = np.mean([v[0] for v in vals])  # average intensity in this bin
-        best_theta = max(vals, key=lambda x: x[0])  # highest-intensity line in this bin
+        best_line_intensity, best_theta = max(vals, key=lambda x: x[0])  # highest-intensity line in this bin
         bin_results.append((mean_val, best_theta))
 
     bin_results.sort(key=lambda x: x[0], reverse=True)
@@ -120,12 +127,13 @@ def get_highest_five_lines(b_peaks, y_cut_value,max_lines=5):
     for i, (mean_val, best_theta) in enumerate(bin_results[:max_lines]):
         return_intensity.append(mean_val)
         return_degree.append(best_theta)
-    
-    return torch.tensor(return_intensity.extend(return_degree))
+    return torch.tensor(return_intensity + return_degree, dtype=torch.float32)
         
-def get_cut_y_value(a_peaks, y_deg=5):
+def get_cut_y_value(a_peaks, gray, y_deg=5):
     # get all lines that are in y-bin rang e and return the y value with the more sum intenities of the pixels across the lines in that bin
     bin_data = {}
+    h, w = gray.shape[:2]
+    center = (w // 2, h // 2)
     for rho, theta_deg, val in a_peaks:
         theta_deg = 360-theta_deg
         theta = np.deg2rad(theta_deg)
@@ -136,7 +144,7 @@ def get_cut_y_value(a_peaks, y_deg=5):
         pt1 = (int(x0 + 1000 * (-b)), int(y0 + 1000 * (a)))
         pt2 = (int(x0 - 1000 * (-b)), int(y0 - 1000 * (a)))
     
-        mask = np.zeros_like(img[:,:,0], dtype=np.uint8)
+        mask = np.zeros((h, w), dtype=np.uint8)
         cv2.line(mask, pt1, pt2, 255, thickness=1)
         line_intensity_mean = np.mean(gray[mask == 255])
         mid_y = int((pt1[1] + pt2[1]) / 2)
