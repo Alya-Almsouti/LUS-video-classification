@@ -3,6 +3,7 @@ import os
 import torch
 import numpy as np
 from PIL import Image
+import cv2
 import pickle
 from collections import defaultdict, Counter
 from torch.nn.utils.rnn import pad_sequence
@@ -27,6 +28,7 @@ class GroupedVideoDataset(Dataset):
         self.max_len = max_len
         self.return_radon = return_radon
         self.transform = transform
+        self.data_set_name = os.path.basename(root_dir)
 
     def __len__(self):
         return len(self.patient_vid_ids_with_labels)
@@ -46,8 +48,9 @@ class GroupedVideoDataset(Dataset):
         frames_tensor = torch.stack(frames)  # (T, C, H, W)
 
         if self.return_radon:
-            radons = []
-            print('ok')
+            radon_values =[]
+            for path in frame_paths:
+                radon_values.append(self.get_radon_values_from_sinogram(path))
             return frames_tensor, radons, label, patient_zone_id
         return frames_tensor, label, patient_zone_id
     
@@ -70,17 +73,102 @@ class GroupedVideoDataset(Dataset):
             frame_paths = [frame_paths[i] for i in chosen]  
         return frame_paths
 
-    def get_radon_values_from_sinogram(self, path, angle_min = 130, angle_max = 230):
-        # TODO change it tho do want i wand
-        sinogram_path = path.replace(self.data_set_name, self.radon_dataset_name)
-        sinogram = np.array(Image.open(sinogram_path))
-        n_angles = sinogram.shape[1]
-        theta = np.linspace(0., 360., n_angles, endpoint=False)
-        mask = (theta >= angle_min) & (theta <= angle_max)
-        sinogram_sub = sinogram[:, mask]
-        peaks = sinogram_sub.max(axis=0).astype(np.float32)
-        peaks = peaks / 255.0
-        return torch.tensor(peaks)
+    def get_radon_values_from_sinogram(self, path):
+        sinogram_path = path.replace(self.data_set_name, self.data_set_name+'_Radon')
+        a_peaks = get_peaks(sinogram_path=sinogram_path, angle_min=80, angle_max=100, top_k=2, threshold=0.75)
+        y_cut_value = get_cut_y_value(a_peaks)
+        b_peaks = get_peaks(sinogram_path=sinogram_path, angle_min=130, angle_max=230, top_k=2, threshold=0.75)
+
+        return get_highest_five_lines(b_peaks, y_cut_value)
+
+def get_highest_five_lines(b_peaks, y_cut_value,max_lines=5):
+    bin_data = {}
+    for rho, theta_deg, val in b_peaks:
+        theta_deg = 360-theta_deg
+        theta = np.deg2rad(theta_deg)
+        a, b = np.cos(theta), np.sin(theta)
+        rho_shifted = rho - (h / 2)
+
+        x0 = a * rho_shifted + center[0]
+        y0 = b * rho_shifted + center[1]
+        pt1 = (int(x0 + 1000 * (-b)), int(y0 + 1000 * (a)))
+        pt2 = (int(x0 - 1000 * (-b)), int(y0 - 1000 * (a)))
+        
+        # calculate mean intensity across that line.
+        mask = np.zeros_like(img[:,:,0], dtype=np.uint8)
+        cv2.line(mask, pt1, pt2, 255, thickness=1)
+
+        below_mask = np.zeros_like(mask, dtype=np.uint8)
+        below_mask[best_cut_y:, :] = 1
+        mask = (((mask == 255) & (below_mask == 1)) * 255).astype(np.uint8)
+            
+        line_intensity_mean = np.mean(gray[mask == 255])
+        theta_mod = theta_deg % 180.0
+        bin_idx = int(theta_mod // bin_deg)
+        bin_data.setdefault(bin_idx, []).append((line_intensity_mean, theta_deg))
+
+    # compute mean intensity per bin, keep best line in that bin
+    bin_results = []
+    for bin_idx, vals in bin_data.items():
+        mean_val = np.mean([v[0] for v in vals])  # average intensity in this bin
+        best_theta = max(vals, key=lambda x: x[0])  # highest-intensity line in this bin
+        bin_results.append((mean_val, best_theta))
+
+    bin_results.sort(key=lambda x: x[0], reverse=True)
+    return_intensity = []
+    return_degree = []
+    for i, (mean_val, best_theta) in enumerate(bin_results[:max_lines]):
+        return_intensity.append(mean_val)
+        return_degree.append(best_theta)
+    
+    return torch.tensor(return_intensity.extend(return_degree))
+        
+def get_cut_y_value(a_peaks, y_deg=5):
+    # get all lines that are in y-bin rang e and return the y value with the more sum intenities of the pixels across the lines in that bin
+    bin_data = {}
+    for rho, theta_deg, val in a_peaks:
+        theta_deg = 360-theta_deg
+        theta = np.deg2rad(theta_deg)
+        a, b = np.cos(theta), np.sin(theta)
+        rho_shifted = rho - (h / 2)
+        x0 = a * rho_shifted + center[0]
+        y0 = b * rho_shifted + center[1]
+        pt1 = (int(x0 + 1000 * (-b)), int(y0 + 1000 * (a)))
+        pt2 = (int(x0 - 1000 * (-b)), int(y0 - 1000 * (a)))
+    
+        mask = np.zeros_like(img[:,:,0], dtype=np.uint8)
+        cv2.line(mask, pt1, pt2, 255, thickness=1)
+        line_intensity_mean = np.mean(gray[mask == 255])
+        mid_y = int((pt1[1] + pt2[1]) / 2)
+        bin_idx = int(mid_y // y_deg)
+        bin_data.setdefault(bin_idx, []).append((line_intensity_mean, pt1, pt2, mid_y))
+    highest_sum_val = -1
+    best_cut_y = -1
+    for bin_idx, vals in bin_data.items():
+        sum_val = np.sum([v[0] for v in vals])  # sum of mean line intensities in this bin
+        best_mid_y = int(np.mean([v[-1] for v in vals]))
+        if sum_val > highest_sum_val:
+            highest_sum_val = sum_val
+            best_cut_y = best_mid_y
+    return best_cut_y
+
+def get_peaks(sinogram_path, angle_min=130, angle_max=230, top_k=1, threshold=0.75):
+    S = cv2.imread(sinogram_path, cv2.IMREAD_GRAYSCALE)  # (rho_bins, n_angles)
+    n_angles = S.shape[1]
+    theta = np.linspace(0., 360., n_angles, endpoint=False)
+
+    mask = (theta >= angle_min) & (theta <= angle_max)
+    Ssub = S[:, mask]
+    thetas = theta[mask]
+    peaks = []
+    for i, ang in enumerate(thetas):
+        col = Ssub[:, i]
+        idxs = np.argsort(col)[-top_k:][::-1]
+        vals = (col[idxs].astype(np.float32) / 255.0)
+        keep = vals >= threshold
+        for r, v in zip(idxs[keep], vals[keep]):
+            peaks.append((int(r), float(ang), float(v)))
+    return np.array(peaks, dtype=np.float32) if peaks else np.empty((0,3), np.float32)
 
 def collate_videos(batch):
 
@@ -214,18 +302,20 @@ if __name__ == "__main__":
         train_set_ids = csv_file[csv_file['split'] != split]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == split]['Patient_ID'].tolist()
         
-        train_set = GroupedVideoDataset(root_dir,train_set_ids,labels_df, transform=val_transforms)
-        val_set = GroupedVideoDataset(root_dir,val_set_ids,labels_df, transform=val_transforms)
-        train_loader = DataLoader(
-            train_set,
-            batch_size=2,
-            shuffle=True,
-            num_workers=1,
-            collate_fn=collate_videos,
-            pin_memory=True,
-            drop_last=False,
-        )
+        train_set = GroupedVideoDataset(root_dir,train_set_ids,labels_df, transform=val_transforms, return_radon = True)
+        print(train_set[0][1])
+        # val_set = GroupedVideoDataset(root_dir,val_set_ids,labels_df, transform=val_transforms)
+        # train_loader = DataLoader(
+        #     train_set,
+        #     batch_size=2,
+        #     shuffle=True,
+        #     num_workers=1,
+        #     collate_fn=collate_videos,
+        #     pin_memory=True,
+        #     drop_last=False,
+        # )
         # val loader
+        break
         print(len(train_set))
         print(len(val_set))
         print('-'*70)
