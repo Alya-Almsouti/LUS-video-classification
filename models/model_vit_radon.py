@@ -61,12 +61,12 @@ class HicoTransfromerRadon(nn.Module):
         self.img_dim = embedding_dim
 
         # === RADON ENCODER ==============================
-        self.radon_in, self.radon_out = 201, 32
+        self.radon_in,self.radon_hidden, self.radon_out = 10,32, 16
 
         self.radon_mlp = nn.Sequential(
-            nn.Linear(self.radon_in, 64),
+            nn.Linear(self.radon_in, self.radon_hidden),
             nn.ReLU(inplace=True),
-            nn.Linear(64, self.radon_out)
+            nn.Linear(self.radon_hidden, self.radon_out)
         )
 
         if use_separate_transformer:

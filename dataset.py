@@ -86,6 +86,14 @@ class GroupedVideoDataset(Dataset):
 
         return get_highest_five_lines(b_peaks, y_cut_value, gray)
 
+def _fixed_len_tensor(vals: List[float], length: int, fill: float = 0) -> torch.Tensor:
+    """Pad or truncate a list to a fixed length and return a float32 tensor."""
+    if len(vals) < length:
+        vals = vals + [fill] * (length - len(vals))
+    else:
+        vals = vals[:length]
+    return torch.tensor(vals, dtype=torch.float32)
+
 def get_highest_five_lines(b_peaks, y_cut_value, gray, max_lines=5, bin_deg=5):
     bin_data = {}
     h, w = gray.shape[:2]
@@ -114,6 +122,9 @@ def get_highest_five_lines(b_peaks, y_cut_value, gray, max_lines=5, bin_deg=5):
         bin_idx = int(theta_mod // bin_deg)
         bin_data.setdefault(bin_idx, []).append((line_intensity_mean, theta_deg))
 
+    if not bin_data:
+        return _fixed_len_tensor([0] * (2 * max_lines), 2 * max_lines)
+
     # compute mean intensity per bin, keep best line in that bin
     bin_results = []
     for bin_idx, vals in bin_data.items():
@@ -127,7 +138,9 @@ def get_highest_five_lines(b_peaks, y_cut_value, gray, max_lines=5, bin_deg=5):
     for i, (mean_val, best_theta) in enumerate(bin_results[:max_lines]):
         return_intensity.append(mean_val)
         return_degree.append(best_theta)
-    return torch.tensor(return_intensity + return_degree, dtype=torch.float32)
+    return_intensity = _fixed_len_tensor(return_intensity, max_lines)
+    return_degree = _fixed_len_tensor(return_degree, max_lines)
+    return torch.cat((return_intensity, return_degree), dim=0)
         
 def get_cut_y_value(a_peaks, gray, y_deg=5):
     # get all lines that are in y-bin rang e and return the y value with the more sum intenities of the pixels across the lines in that bin
@@ -150,6 +163,10 @@ def get_cut_y_value(a_peaks, gray, y_deg=5):
         mid_y = int((pt1[1] + pt2[1]) / 2)
         bin_idx = int(mid_y // y_deg)
         bin_data.setdefault(bin_idx, []).append((line_intensity_mean, pt1, pt2, mid_y))
+    
+    if not bin_data:
+        return h // 2
+
     highest_sum_val = -1
     best_cut_y = -1
     for bin_idx, vals in bin_data.items():

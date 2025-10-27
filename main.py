@@ -37,13 +37,13 @@ torch.autograd.set_detect_anomaly(True)
 CFG: Dict[str, Any] = {
     "use_wandb": False,
     "project": "ultrasound-videos", 
-    "model": "transformer",
+    "model": "transformer_with_radon",
     "use_separate_transformer": False,
     "backbone":"hico",
-    "add_radon": False,
+    "add_radon": True,
 
-    "resume" : "/l/users/alya.almsouti/checkpoints/transformer_hico_unfrozen_adamw_20251022_100641",
-    "resume_run_id":"kecap2le",
+    # "resume" : "/l/users/alya.almsouti/checkpoints/transformer_hico_unfrozen_adamw_20251022_100641",
+    # "resume_run_id":"kecap2le",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
@@ -52,7 +52,7 @@ CFG: Dict[str, Any] = {
     "n_splits" : 5,
     "img_size": 224,
     "num_classes": 5,
-    "max_len" : 150,
+    "max_len" : 25,
 
     # training
     "device": "cuda" if torch.cuda.is_available() else "cpu",
@@ -82,7 +82,7 @@ CFG: Dict[str, Any] = {
     "add_new_dropout_layer" : 0.5,
     "state_dict_path": '/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth',
 
-    "save_dir": "./checkpoints",
+    "save_dir": "/l/users/alya.almsouti/checkpoints",
 }
 
 WANDB_KEYS = [
