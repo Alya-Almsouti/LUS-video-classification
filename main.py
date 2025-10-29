@@ -12,12 +12,13 @@ from torch.utils.data import DataLoader
 from torchvision import transforms as T
 from torch.utils.data import Subset
 from tqdm import tqdm
+import matplotlib.pyplot as plt
 import wandb
 from sklearn.utils.class_weight import compute_class_weight
 import numpy as np
 import pandas as pd
 import re
-from sklearn.metrics import f1_score, balanced_accuracy_score, accuracy_score
+from sklearn.metrics import f1_score, balanced_accuracy_score, accuracy_score, confusion_matrix
 from datetime import datetime
 from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
@@ -35,24 +36,24 @@ from models.model_vit_radon import HicoTransfromerRadon
 torch.autograd.set_detect_anomaly(True)
 # if frozen bigger learning rate
 CFG: Dict[str, Any] = {
-    "use_wandb": False,
+    "use_wandb": True,
     "project": "ultrasound-videos", 
     "model": "transformer_with_radon",
-    "use_separate_transformer": False,
+    "use_separate_transformer": True,
     "backbone":"hico",
-    "add_radon": True,
+    "add_radon": 1,
 
-    # "resume" : "/l/users/alya.almsouti/checkpoints/transformer_hico_unfrozen_adamw_20251022_100641",
-    # "resume_run_id":"kecap2le",
+    # "resume" : "/l/users/alya.almsouti/checkpoints/transformer_with_radon_hico_unfrozen_adamw_20251027_145727",
+    # "resume_run_id":"fd5ju8xi",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":'/l/users/alya.almsouti/Ultrasound/5_Classes',
+    "splits_dir":'/l/users/alya.almsouti/Ultrasound/3_Classes',
     "frames_root":'/l/users/alya.almsouti/Ultrasound/Lung_Database_Frames',
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes": 5,
-    "max_len" : 25,
+    "num_classes": 3,
+    "max_len" : 150,
 
     # training
     "device": "cuda" if torch.cuda.is_available() else "cpu",
@@ -89,7 +90,7 @@ WANDB_KEYS = [
     "add_new_dropout_layer","add_radon","backbone","batch_size","dim_feedforward","dropout",
     "embedding_dim","epochs","equal_batches","freeze_backbone","learning_rate","max_len","momentum","model",
     "nesterov","nhead","num_classes","num_layers","num_workers","optimizer","p_cat_dropout","p_proj_dropout",
-    "target_per_epoch","weight_decay"
+    "target_per_epoch","use_separate_transformer","weight_decay"
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 # =========================
@@ -102,8 +103,35 @@ def set_seed(seed: int):
     torch.backends.cudnn.benchmark = True
     torch.backends.cudnn.deterministic = False
 
+def plot_and_save_confusion_matrix(cm_norm, save_path, class_names=None, title="Normalized Confusion Matrix"):
+    num_classes = len(class_names)
+    plt.figure(figsize=(8, 8))
+    im = plt.imshow(cm_norm, interpolation="nearest", cmap=plt.cm.Blues)
+    plt.title(title, fontsize=14)
+    plt.colorbar(im, fraction=0.046, pad=0.04)
 
-def save_checkpoint(state, is_best: bool, save_dir: str, fold_num:int, exp_name:str,val_metrics, epoch):
+    # Add text values
+    thresh = cm_norm.max() / 2.0
+    for i in range(num_classes):
+        for j in range(num_classes):
+            val = cm_norm[i, j]
+            plt.text(
+                j, i, f"{val:.2f}",
+                ha="center", va="center",
+                color="white" if val > thresh else "black",
+                fontsize=12, fontweight="bold"
+            )
+
+    plt.xticks(np.arange(num_classes), class_names, rotation=45, ha="right", fontsize=11)
+    plt.yticks(np.arange(num_classes), class_names, fontsize=11)
+    plt.xlabel("Predicted Label", fontsize=12)
+    plt.ylabel("True Label", fontsize=12)
+    plt.tight_layout()
+
+    plt.savefig(save_path, dpi=200)
+    plt.close()
+
+def save_checkpoint(state, is_best: bool, save_dir: str, fold_num:int, exp_name:str,val_metrics,train_metrics, num_classes, epoch):
     save_dir = os.path.join(save_dir,exp_name, f'fold_{fold_num}')
     Path(save_dir).mkdir(parents=True, exist_ok=True)
     name = 'last'
@@ -114,9 +142,33 @@ def save_checkpoint(state, is_best: bool, save_dir: str, fold_num:int, exp_name:
     torch.save(state, last_path)
     if is_best:
         torch.save(state, best_path)
+
+        plot_and_save_confusion_matrix(
+            val_metrics["confusion_matrix_norm"],
+            save_path=os.path.join(save_dir, "val_confusion_matrix_norm.png"),
+            class_names=[str(i) for i in range(num_classes)]
+        )
+        plot_and_save_confusion_matrix(
+            train_metrics["confusion_matrix_norm"],
+            save_path=os.path.join(save_dir, "train_confusion_matrix_norm.png"),
+            class_names=[str(i) for i in range(num_classes)]
+        )
+
+        #  change to list instead of numpy 
+        for key in ["confusion_matrix", "confusion_matrix_norm"]:
+            if isinstance(val_metrics[key], np.ndarray):
+                val_metrics[key] = val_metrics[key].tolist()
+            if isinstance(train_metrics[key], np.ndarray):
+                train_metrics[key] = train_metrics[key].tolist()
+
         best_val_metrics_path = os.path.join(save_dir,"best_val_metrics.json")
         with open(best_val_metrics_path, "w") as f:
             json.dump(val_metrics, f, indent=4)
+    
+        corr_train_metrics_path = os.path.join(save_dir,"corr_train_metrics.json")
+        with open(corr_train_metrics_path, "w") as f:
+            json.dump(train_metrics, f, indent=4)
+
     
     return last_path, (best_path if is_best else None)
 
@@ -124,10 +176,15 @@ def count_trainable_params(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
 def _metrics_from_preds(all_labels, all_preds):
+    cm = confusion_matrix(all_labels, all_preds)
+    # normalize by row (true class)
+    cm_norm = cm.astype(np.float32) / np.maximum(cm.sum(axis=1, keepdims=True), 1)
     return {
         "balanced_acc": balanced_accuracy_score(all_labels, all_preds),
         "f1_macro": f1_score(all_labels, all_preds, average="macro", zero_division=0),
         "f1_weighted": f1_score(all_labels, all_preds, average="weighted", zero_division=0),
+        "confusion_matrix": cm,         
+        "confusion_matrix_norm": cm_norm
     }
 
 
@@ -199,6 +256,8 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         "balanced_acc": m["balanced_acc"],
         "f1_macro": m["f1_macro"],
         "f1_weighted": m["f1_weighted"],
+        "confusion_matrix": m["confusion_matrix"],
+        "confusion_matrix_norm" : m["confusion_matrix_norm"]
     }
 
 @torch.no_grad()
@@ -235,12 +294,15 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
     print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
     print('[IN VAL] predictions: ', [all_preds[i] for i in indices])
     print('[IN VAL] labels: ', [all_labels[i] for i in indices])
+
     m = _metrics_from_preds(all_labels, all_preds)
     return {
         "loss": epoch_loss,
         "balanced_acc": m["balanced_acc"],
         "f1_macro": m["f1_macro"],
         "f1_weighted": m["f1_weighted"],
+        "confusion_matrix": m["confusion_matrix"],
+        "confusion_matrix_norm" : m["confusion_matrix_norm"]
     }
 
 
@@ -270,7 +332,11 @@ def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_name = f"{cfg['model']}_{cfg['backbone']}_{'frozen' if cfg['freeze_backbone'] else 'unfrozen'}_{cfg['optimizer']}_{timestamp}"
+    resume_path = cfg.get("resume")
+    if resume_path:
+        run_name = cfg["resume"].split('/')[-1]
     exp_name = run_name
+
     # exp_name = f"{run_name}_{timestamp}"
 
     set_seed(cfg["seed"])
@@ -309,18 +375,23 @@ def main():
     labels_df = pd.read_csv(labels_csv_path)
 
     start_fold = 0
-    resume_path = cfg.get("resume")
     if resume_path and os.path.isdir(resume_path):
         fold_dirs = [d for d in os.listdir(resume_path) if re.match(r'^fold_\d+$', d)]
         fold_nums = [int(d.split('_')[1]) for d in fold_dirs]
         start_fold = max(fold_nums) if fold_nums else 0
         ckpt_path = os.path.join(resume_path, f'fold_{start_fold}', 'last.pt')
         ckpt = torch.load(ckpt_path, map_location=device)
-        cfg = ckpt.get("cfg", cfg)
-        cfg["resume_run_id"]="kecap2le"
-        print(f"Resuming from: {resume_path} fold: {start_fold}")
+        cfg_old = ckpt.get("cfg", cfg)
+        cfg = {**cfg_old, "resume_run_id": cfg["resume_run_id"]}
+        print(f"Resuming from: {resume_path} fold: {start_fold} with runname: {run_name} and resume_run id: {cfg['resume_run_id']}" )
 
-    best_val_metrics = {}
+    config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
+    Path(os.path.dirname(config_path)).mkdir(parents=True, exist_ok=True)
+    with open(config_path, "w") as f:
+        json.dump(cfg, f, indent=4)
+    print(f"Config saved to {config_path}")
+
+    best_val_metrics, corresponding_train_metrics = {}, {}
 
     for fold in range(start_fold, cfg["n_splits"]):
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
@@ -393,7 +464,9 @@ def main():
                 backbone=cfg['backbone'],
                 add_new_dropout_layer=cfg["add_new_dropout_layer"],
                 p_proj=cfg["p_proj_dropout"],
-                p_cat=cfg["p_cat_dropout"]
+                p_cat=cfg["p_cat_dropout"],
+                radon_type=cfg["add_radon"],
+                use_separate_transformer=cfg["use_separate_transformer"]
             )
         elif cfg["model"] == '1dcnn':
             model = Hico1DCNN(
@@ -499,8 +572,8 @@ def main():
             if cfg["use_wandb"]:
                 wandb.log({
                     "epoch": epoch,
-                    **{f"train/{k}": v for k, v in train_metrics.items()},
-                    **{f"val/{k}": v for k, v in val_metrics.items()},
+                    **{f"train/{k}": v for k, v in train_metrics.items() if k not in ["confusion_matrix", "confusion_matrix_norm"]},
+                    **{f"val/{k}": v for k, v in val_metrics.items()if k not in ["confusion_matrix", "confusion_matrix_norm"]},
                     "lr": optimizer.param_groups[0]["lr"],
                 })
 
@@ -522,6 +595,7 @@ def main():
                 best_f1 = val_f1
                 epochs_no_improve = 0
                 best_val_metrics[f"fold_{fold}"] = val_metrics
+                corresponding_train_metrics[f"fold_{fold}"] = train_metrics
                 print("✓ New best model!")
             else:
                 epochs_no_improve += 1
@@ -530,11 +604,11 @@ def main():
             if epoch in [1, 5, 10, 30]:
                 epoch_pass = epoch
             
-            last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics, epoch_pass)
+            last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics,train_metrics,cfg["num_classes"], epoch_pass)
 
-            # optionally sync to wandb cloud
-            if best_path and cfg["use_wandb"]:
-                wandb.save(best_path)
+            # # optionally sync to wandb cloud
+            # if best_path and cfg["use_wandb"]:
+            #     wandb.save(best_path)
 
             # early stopping
             if epochs_no_improve >= cfg["patience"]:
@@ -553,22 +627,40 @@ def main():
     print(f"Config saved to {config_path}")
 
     # save the average metrics
-    metrics_to_avg = list(best_val_metrics.values())
-    metric_names = metrics_to_avg[0].keys()
+    val_metrics_to_avg = list(best_val_metrics.values())
+    val_metric_names = val_metrics_to_avg[0].keys()
 
-    summary_stats = {}
-    for metric in metric_names:
-        values = [m[metric] for m in metrics_to_avg]
-        summary_stats[metric] = {
+    val_summary_stats = {}
+    for metric in val_metric_names:
+        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
+            continue
+        values = [m[metric] for m in val_metrics_to_avg]
+        val_summary_stats[metric] = {
             "mean": float(np.mean(values)),
             "std": float(np.std(values))
         }
 
     # Save summary to JSON
-    summary_path = os.path.join(cfg["save_dir"], exp_name, "final_metrics.json")
-    with open(summary_path, "w") as f:
-        json.dump(summary_stats, f, indent=4)
+    val_summary_path = os.path.join(cfg["save_dir"], exp_name, "final_metrics.json")
+    with open(val_summary_path, "w") as f:
+        json.dump(val_summary_stats, f, indent=4)
 
-    print(f"Saved mean/std summary to {summary_path}")
+    train_metrics_to_avg = list(corresponding_train_metrics.values())
+    train_metrics_names = train_metrics_to_avg[0].keys()
+    train_summary_stats = {}
+    for metric in train_metrics_names:
+        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
+            continue
+        values = [m[metric] for m in train_metrics_to_avg]
+        train_summary_stats[metric] = {
+            "mean": float(np.mean(values)),
+            "std": float(np.std(values))
+        }
+    train_summary_path = os.path.join(cfg["save_dir"], exp_name, "final_metrics_train.json")
+    with open(train_summary_path, "w") as f:
+        json.dump(train_summary_stats, f, indent=4)
+
+
+    print(f"Saved mean/std summary to {val_summary_path}")
 if __name__ == "__main__":
     main()

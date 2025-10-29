@@ -37,7 +37,7 @@ class HicoTransfromerRadon(nn.Module):
                  nhead=4, num_layers=4, dim_feedforward=512, dropout=0.1,
                  freeze_image_encoder=False, backbone='resnet50',
                  add_new_dropout_layer=False, p_proj=0.3, p_cat=0.5,
-                 use_separate_transformer=False):
+                 use_separate_transformer=False, radon_type=1):
         super(HicoTransfromerRadon, self).__init__()
 
         self.backbone = backbone
@@ -61,7 +61,10 @@ class HicoTransfromerRadon(nn.Module):
         self.img_dim = embedding_dim
 
         # === RADON ENCODER ==============================
-        self.radon_in,self.radon_hidden, self.radon_out = 10,32, 16
+        if radon_type == 1:
+            self.radon_in,self.radon_hidden, self.radon_out = 10, 32, 16
+        else:
+            self.radon_in,self.radon_hidden, self.radon_out = 201, 128, 64
 
         self.radon_mlp = nn.Sequential(
             nn.Linear(self.radon_in, self.radon_hidden),
