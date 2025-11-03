@@ -38,21 +38,21 @@ torch.autograd.set_detect_anomaly(True)
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "ultrasound-videos", 
-    "model": "transformer_with_radon",
-    "use_separate_transformer": True,
+    "model": "transformer",
+    "use_separate_transformer": False,
     "backbone":"hico",
-    "add_radon": 1,
+    "add_radon":0,
 
     # "resume" : "/l/users/alya.almsouti/checkpoints/transformer_with_radon_hico_unfrozen_adamw_20251027_145727",
     # "resume_run_id":"fd5ju8xi",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":'/l/users/alya.almsouti/Ultrasound/3_Classes',
+    "splits_dir":'/l/users/alya.almsouti/Ultrasound/Binary_on_Bline',
     "frames_root":'/l/users/alya.almsouti/Ultrasound/Lung_Database_Frames',
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes": 3,
+    "num_classes": 2,
     "max_len" : 150,
 
     # training
@@ -220,6 +220,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         if not torch.isfinite(logits).all():
             print("Non-finite logits! Investigate attention/masking.")
             raise SystemExit
+        
         loss = criterion(logits, labels)
         if not torch.isfinite(loss):
             print("Non-finite loss! Check class weights and logits distribution.")
@@ -331,7 +332,7 @@ def apply_tgc(image, n_lines=4, sigma_strength=0.05):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"{cfg['model']}_{cfg['backbone']}_{'frozen' if cfg['freeze_backbone'] else 'unfrozen'}_{cfg['optimizer']}_{timestamp}"
+    run_name = f"Bline_{cfg['model']}_{cfg['backbone']}_{'frozen' if cfg['freeze_backbone'] else 'unfrozen'}_{cfg['optimizer']}_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split('/')[-1]
