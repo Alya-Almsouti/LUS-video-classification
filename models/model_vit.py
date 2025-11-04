@@ -35,7 +35,7 @@ class SinusoidalPositionalEncoding(nn.Module):
 
 
 class HicoTransfromer(nn.Module):
-    def __init__(self,state_dict_path, embedding_dim=256, num_classes=5, nhead = 4, num_layers = 4, dim_feedforward = 512, dropout = 0.1, freeze_image_encoder=False, backbone='resnet50', add_new_dropout_layer=False, p_proj=0.3, p_cat=0.5):
+    def __init__(self,state_dict_path, embedding_dim=256, num_classes=5, nhead = 4, num_layers = 4, dim_feedforward = 512, dropout = 0.1, freeze_image_encoder=False, backbone='resnet50', add_new_dropout_layer=0, p_proj=0.5, p_cat=0.5):
         super(HicoTransfromer, self).__init__()
         self.backbone=backbone
         self._init_image_encoder(embedding_dim,state_dict_path, p_proj, p_cat)
@@ -152,7 +152,27 @@ class HicoTransfromer(nn.Module):
         return logits
 
 
-   
+# if __name__ == '__main__':
+#     model = HicoTransfromer(
+#         state_dict_path="/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth",
+#         embedding_dim=256, num_classes=5,
+#         nhead=1, num_layers=1,
+#         dim_feedforward=512, dropout=0.5,add_new_dropout_layer=0.5,
+#         freeze_image_encoder=False, backbone='hico'
+#     ).cuda()
+
+#     # Count parameters
+#     img_params = sum(p.numel() for p in model.image_encoder.parameters())
+#     trans_params = sum(p.numel() for p in model.transformer.parameters())
+#     total_params = sum(p.numel() for p in model.parameters())
+
+#     print(f"Image Encoder Params: {img_params/1e6:.2f}M")
+#     print(f"Transformer Params:   {trans_params/1e6:.2f}M")
+#     print(f"Total Params:         {total_params/1e6:.2f}M")   
+#     B, T, C, H, W = 1, 25, 3, 224, 224
+#     x = torch.randn(B, T, C, H, W).cuda()
+#     attn_mask = torch.ones(B, T, dtype=torch.long).cuda()
+#     out = model(x, attn_mask)
 
 # from torch.cuda.amp import GradScaler, autocast
 # if __name__ == '__main__':

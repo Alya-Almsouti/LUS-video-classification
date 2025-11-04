@@ -1,0 +1,23 @@
+Timestamp: 2025-11-03T09:09:41.632170
+Fold: 0
+Set: val
+Samples: 373
+
+Overall Metrics:
+- Accuracy:           0.871314
+- Balanced Accuracy:  0.622193
+- F1 (macro):         0.581375
+- F1 (weighted):      0.858551
+
+Classification Report:
+              precision    recall  f1-score   support
+
+           0     0.9691    0.9508    0.9598       264
+           1     0.7159    0.8630    0.7826        73
+           2     1.0000    0.0500    0.0952        20
+           3     0.4000    0.6250    0.4878        16
+
+    accuracy                         0.8713       373
+   macro avg     0.7713    0.6222    0.5814       373
+weighted avg     0.8968    0.8713    0.8586       373
+

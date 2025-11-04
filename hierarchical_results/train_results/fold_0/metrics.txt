@@ -1,0 +1,23 @@
+Timestamp: 2025-11-03T09:25:16.219074
+Fold: 0
+Set: train
+Samples: 1393
+
+Overall Metrics:
+- Accuracy:           0.839914
+- Balanced Accuracy:  0.652429
+- F1 (macro):         0.598291
+- F1 (weighted):      0.834911
+
+Classification Report:
+              precision    recall  f1-score   support
+
+           0     0.9761    0.8920    0.9322       963
+           1     0.6503    0.8491    0.7365       265
+           2     0.3000    0.0469    0.0811        64
+           3     0.5287    0.8218    0.6434       101
+
+    accuracy                         0.8399      1393
+   macro avg     0.6138    0.6524    0.5983      1393
+weighted avg     0.8506    0.8399    0.8349      1393
+

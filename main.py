@@ -36,15 +36,15 @@ from models.model_vit_radon import HicoTransfromerRadon
 torch.autograd.set_detect_anomaly(True)
 # if frozen bigger learning rate
 CFG: Dict[str, Any] = {
-    "use_wandb": True,
+    "use_wandb": False,
     "project": "ultrasound-videos", 
     "model": "transformer",
     "use_separate_transformer": False,
     "backbone":"hico",
     "add_radon":0,
 
-    # "resume" : "/l/users/alya.almsouti/checkpoints/transformer_with_radon_hico_unfrozen_adamw_20251027_145727",
-    # "resume_run_id":"fd5ju8xi",
+    "resume" : "/l/users/alya.almsouti/checkpoints/transformer_hico_unfrozen_adamw_20251103_141249",
+    "resume_run_id":"xuqn0t27",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
@@ -68,7 +68,7 @@ CFG: Dict[str, Any] = {
     "freeze_backbone": False,
     "seed": 42,
     "print_every": 50,
-    "patience": 25,      
+    "patience": 10,      
     "optimizer": "adamw",   # or "sgd"
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
@@ -220,7 +220,6 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         if not torch.isfinite(logits).all():
             print("Non-finite logits! Investigate attention/masking.")
             raise SystemExit
-        
         loss = criterion(logits, labels)
         if not torch.isfinite(loss):
             print("Non-finite loss! Check class weights and logits distribution.")
@@ -332,7 +331,7 @@ def apply_tgc(image, n_lines=4, sigma_strength=0.05):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"Bline_{cfg['model']}_{cfg['backbone']}_{'frozen' if cfg['freeze_backbone'] else 'unfrozen'}_{cfg['optimizer']}_{timestamp}"
+    run_name = f"{cfg['n_splits']}_fold_{cfg['model']}_{cfg['backbone']}_{'frozen' if cfg['freeze_backbone'] else 'unfrozen'}_{cfg['optimizer']}_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split('/')[-1]
@@ -480,21 +479,20 @@ def main():
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
         # loss / optimizer
-        if "class_weights" not in cfg and not cfg['equal_batches']:
+        if not cfg['equal_batches']:
             labels = train_set.labels
             class_weights_np = compute_class_weight(
                 class_weight="balanced",
                 classes=np.unique(labels),
                 y=np.array(labels),
             )
-            cfg["class_weights"] = class_weights_np.tolist()  
-            print(f"Computed class weights: {cfg['class_weights']}")
-
-        if cfg['equal_batches']:
-            criterion = nn.CrossEntropyLoss()
-        else:
-            class_weights_tensor = torch.tensor(cfg["class_weights"], dtype=torch.float32, device=device)
+            # cfg["class_weights"] = class_weights_np.tolist() 
+            class_weights = class_weights_np.tolist() 
+            class_weights_tensor = torch.tensor(class_weights_np.tolist() , dtype=torch.float32, device=device)
             criterion = nn.CrossEntropyLoss(weight=class_weights_tensor)
+            print(f"Computed class weights: {class_weights}")
+        else:
+            criterion = nn.CrossEntropyLoss()
 
         val_criterion = nn.CrossEntropyLoss()
         trainable_params = filter(lambda p: p.requires_grad, model.parameters())
