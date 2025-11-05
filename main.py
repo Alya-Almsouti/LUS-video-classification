@@ -34,9 +34,21 @@ from models.model_vit_radon import HicoTransfromerRadon
 # Config
 # =========================
 torch.autograd.set_detect_anomaly(True)
-# if frozen bigger learning rate
+
+from dotenv import load_dotenv
+load_dotenv()
+HPC = os.getenv("HPC")
+print("HPXL", type(HPC))
+state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
+dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
+if HPC == True:
+    state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
+    save_dir="/l/users/alya.almsouti/checkpoints"
+    dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
+    print('inside')
 CFG: Dict[str, Any] = {
-    "use_wandb": False,
+    "use_wandb": True,
     "project": "ultrasound-videos", 
     "model": "transformer",
     "use_separate_transformer": False,
@@ -48,13 +60,13 @@ CFG: Dict[str, Any] = {
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":'/l/users/alya.almsouti/Ultrasound/5_fold/4_Classes',
-    "frames_root":'/l/users/alya.almsouti/Ultrasound/Lung_Database_Frames',
+    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
+    "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "n_splits" : 2,
     "img_size": 224,
     "num_classes": 4,
     "max_len" : 150,
-    "extreme_aug" : False,
+    "extreme_aug" : True,
     # training
     "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
@@ -65,7 +77,7 @@ CFG: Dict[str, Any] = {
     "learning_rate": 1e-5,
     "weight_decay": 0.01,
     # "warmup_ratio": 0.1,     # 10% steps for warmup
-    "freeze_backbone": 2, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing
+    "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing
     "average_and_concat" : True, 
     "seed": 42,
     "print_every": 50,
@@ -82,17 +94,12 @@ CFG: Dict[str, Any] = {
     "p_proj_dropout":0.5,
     "p_cat_dropout" : 0.5,
     "add_new_dropout_layer" :0,
-    "state_dict_path": '/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth',
+    "state_dict_path": state_dict_path_dir,
 
-    "save_dir": "/home/alyaalmsouti/VideoWise/checkpoints",
+    "save_dir": save_dir,
 }
 # get env
-from dotenv import load_dotenv
-load_dotenv()
-HPC = os.getenv("HPC")
-if HPC:
-    CFG["state_dict_path"] = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth" 
-    CFG["save_dir"] = "/l/users/alya.almsouti/checkpoints"
+
 
 WANDB_KEYS = [
     "add_new_dropout_layer","add_radon","average_and_concat","backbone","batch_size","extreme_aug", "dim_feedforward","dropout",
