@@ -122,7 +122,7 @@ class HicoTransfromer(nn.Module):
 
         print('LOADED: ', self.backbone)
 
-    def forward(self, x, attn_mask):
+    def forward(self, x, attn_mask, return_embeddings=False):
         """
             x: input of dimension(batch_size, num_frames, channels, height, width)
         """
@@ -135,10 +135,10 @@ class HicoTransfromer(nn.Module):
             frame_embeddings = self.proj(frame_embeddings)
         frame_embeddings = frame_embeddings.reshape(batch_size, num_frames, -1)  # (batch size,frames,embedding dim)
 
-        z = self.posenc(frame_embeddings)                      # (B, T, D)
+        z_before_cls = self.posenc(frame_embeddings)                      # (B, T, D)
 
         cls_tokens = self.cls_token.expand(batch_size, -1, -1)         # (B, 1, D)
-        z = torch.cat([cls_tokens, z], dim=1)                 # (B, T+1, D)
+        z = torch.cat([cls_tokens, z_before_cls], dim=1)                 # (B, T+1, D)
 
         # Update key padding mask: add "valid" for CLS at front
         key_padding_mask = (attn_mask == 0)                   # (B, T)
@@ -149,6 +149,12 @@ class HicoTransfromer(nn.Module):
         vid_emb = self.norm(z[:, 0, :])                         # (B, D)
 
         logits = self.head(vid_emb)                             # (B, num_classes)
+        if return_embeddings:
+            return {
+                "frame_embeddings":frame_embeddings,
+                "frame_embeddings_with_positional_encoding":z_before_cls, 
+                "video_embedding":vid_emb
+            }
         return logits
 
 

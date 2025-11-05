@@ -36,25 +36,25 @@ from models.model_vit_radon import HicoTransfromerRadon
 torch.autograd.set_detect_anomaly(True)
 # if frozen bigger learning rate
 CFG: Dict[str, Any] = {
-    "use_wandb": False,
+    "use_wandb": True,
     "project": "ultrasound-videos", 
     "model": "transformer",
     "use_separate_transformer": False,
     "backbone":"hico",
     "add_radon":0,
 
-    "resume" : "/l/users/alya.almsouti/checkpoints/transformer_hico_unfrozen_adamw_20251103_141249",
-    "resume_run_id":"xuqn0t27",
+    # "resume" : "/l/users/alya.almsouti/checkpoints/transformer_hico_unfrozen_adamw_20251103_141249",
+    # "resume_run_id":"xuqn0t27",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":'/l/users/alya.almsouti/Ultrasound/Binary_on_Bline',
+    "splits_dir":'/l/users/alya.almsouti/Ultrasound/2_fold/4_Classes',
     "frames_root":'/l/users/alya.almsouti/Ultrasound/Lung_Database_Frames',
-    "n_splits" : 5,
+    "n_splits" : 2,
     "img_size": 224,
-    "num_classes": 2,
+    "num_classes": 4,
     "max_len" : 150,
-
+    "train_aug" : True,
     # training
     "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
@@ -77,10 +77,10 @@ CFG: Dict[str, Any] = {
     "nhead": 1,
     "num_layers": 1,        
     "dim_feedforward": 512,
-    "dropout": 0.5,
-    "p_proj_dropout":0.5,
-    "p_cat_dropout" : 0.5,
-    "add_new_dropout_layer" : 0.5,
+    "dropout": 0.8,
+    "p_proj_dropout":0.8,
+    "p_cat_dropout" : 0.8,
+    "add_new_dropout_layer" : 0.8,
     "state_dict_path": '/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth',
 
     "save_dir": "/l/users/alya.almsouti/checkpoints",
@@ -345,21 +345,31 @@ def main():
 
 
     # datasets / loaders
-    train_transforms = T.Compose(
+    if cfg["train_aug"]:
+        train_transforms = T.Compose(
+                [
+                    T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+                    T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
+                    T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.3, 1.0))], p=0.8), 
+                    T.RandomHorizontalFlip(0.5),
+                    T.RandomApply([T.RandomRotation(degrees=75)], p=0.8),
+                    T.RandomApply([T.ColorJitter(brightness=0.2, contrast=(0.9, 1.1))], p = 0.5),
+                    T.RandomAdjustSharpness(sharpness_factor=1.5, p=0.8),
+                    T.ToTensor(),
+                    T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
+                    T.Lambda(lambda x: apply_tgc(x) if random.random() < 0.5 else x),
+                    T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
+                ]
+        )
+    else:
+        train_transforms = T.Compose(
             [
                 T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
                 T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
-                T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.3, 1.0))], p=0.8), 
-                T.RandomHorizontalFlip(0.5),
-                T.RandomApply([T.RandomRotation(degrees=75)], p=0.8),
-                T.RandomApply([T.ColorJitter(brightness=0.2, contrast=(0.9, 1.1))], p = 0.5),
-                T.RandomAdjustSharpness(sharpness_factor=1.5, p=0.8),
                 T.ToTensor(),
-                T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
-                T.Lambda(lambda x: apply_tgc(x) if random.random() < 0.5 else x),
                 T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
             ]
-    )
+        )
     val_transforms = T.Compose(
         [
             T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),

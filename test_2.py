@@ -363,7 +363,7 @@ def main():
     n_splits = int(cfgb.get("n_splits", 5))
     print('inhere only 1 fold i want')
     per_fold = []
-    for fold in range(1):
+    for fold in range(4):
         if not os.path.isfile(os.path.join(exp_dir_bline, f"fold_{fold}", "best.pt")):
             print(f"[Skip] fold_{fold}: best.pt not found.")
             continue
@@ -391,18 +391,19 @@ def main():
     }
 
     # out_root = os.path.join(exp_dir, f"{args.set}_results")
-    # os.makedirs(out_root, exist_ok=True)
-    # with open(os.path.join(out_root, "summary.json"), "w") as f:
-    #     json.dump(summary, f, indent=4)
-    # sub.to_csv(os.path.join(out_root, "summary.csv"), index=False)
+    out_root = os.path.join('hierarchical_results', f"{args.set}_results")
+    os.makedirs(out_root, exist_ok=True)
+    with open(os.path.join(out_root, "summary.json"), "w") as f:
+        json.dump(summary, f, indent=4)
+    sub.to_csv(os.path.join(out_root, "summary.csv"), index=False)
 
-    # print("\n=== Cross-fold summary [{}] ===".format(args.set))
-    # print(sub.to_string(index=False))
-    # print("\nAverages:")
-    # for k, v in summary["summary"].items():
-    #     if k in {"n_folds","set"}: continue
-    #     print(f"{k:>18}: {v['mean']:.4f} ± {v['std']:.4f}")
-    # print(f"\nSaved to: {out_root}")
+    print("\n=== Cross-fold summary [{}] ===".format(args.set))
+    print(sub.to_string(index=False))
+    print("\nAverages:")
+    for k, v in summary["summary"].items():
+        if k in {"n_folds","set"}: continue
+        print(f"{k:>18}: {v['mean']:.4f} ± {v['std']:.4f}")
+    print(f"\nSaved to: {out_root}")
 
 
 if __name__ == "__main__":
