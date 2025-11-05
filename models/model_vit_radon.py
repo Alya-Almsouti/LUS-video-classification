@@ -35,14 +35,14 @@ class SinusoidalPositionalEncoding(nn.Module):
 class HicoTransfromerRadon(nn.Module):
     def __init__(self, state_dict_path, embedding_dim=256, num_classes=5,
                  nhead=4, num_layers=4, dim_feedforward=512, dropout=0.1,
-                 freeze_image_encoder=False, backbone='resnet50',
+                 freeze_image_encoder=0, backbone='resnet50',
                  add_new_dropout_layer=False, p_proj=0.3, p_cat=0.5,
-                 use_separate_transformer=False, radon_type=1):
+                 use_separate_transformer=False, radon_type=1, average_and_concat = True):
         super(HicoTransfromerRadon, self).__init__()
 
         self.backbone = backbone
         self.use_separate_transformer = use_separate_transformer
-        
+        self.average_and_concat=average_and_concat
         # === IMAGE ENCODER ==============================
         self._init_image_encoder(embedding_dim, state_dict_path, p_proj, p_cat)
 
@@ -122,7 +122,7 @@ class HicoTransfromerRadon(nn.Module):
             self.head = nn.Linear(head_in, num_classes)
 
         # === FREEZE ENCODER LOGIC (unchanged) =======================
-        if freeze_image_encoder:
+        if freeze_image_encoder > 0:
             for p in self.image_encoder.parameters():
                 p.requires_grad = False
             if self.backbone == 'usfm_projected':
@@ -135,6 +135,9 @@ class HicoTransfromerRadon(nn.Module):
                     param.requires_grad = True
                 for param in self.image_encoder.fc.parameters():
                     param.requires_grad = True
+        if freeze_image_encoder == 2:
+            self.linear_probe = nn.Linear(embedding_dim, embedding_dim)
+            
 
         print(f"Initialized HicoTransformerRadon | separate={use_separate_transformer} "
               f"| img_dim={self.img_dim} | radon_out={self.radon_out}")
@@ -142,7 +145,7 @@ class HicoTransfromerRadon(nn.Module):
         if self.backbone == 'hico':
             self.image_encoder = ResNetUSCL(embedding_dim,p_proj, p_cat)
             if not state_dict_path:
-                state_dict_path = "/home/alya.almsouti/Desktop/Thesis/HiCo/checkpoints/HiCo/checkpoint_1/best_model.pth"
+                state_dict_path = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
             print('Loading from ', state_dict_path, '...')
             state_dict = torch.load(state_dict_path)
             new_dict = {k: state_dict[k] for k in list(state_dict.keys())

@@ -9,7 +9,6 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.optim.lr_scheduler import SequentialLR, LinearLR, CosineAnnealingLR
 from torch.utils.data import DataLoader
-from torchvision import transforms as T
 from torch.utils.data import Subset
 from tqdm import tqdm
 import matplotlib.pyplot as plt
@@ -17,6 +16,7 @@ import wandb
 from sklearn.utils.class_weight import compute_class_weight
 import numpy as np
 import pandas as pd
+from torchvision import transforms as T
 import re
 from sklearn.metrics import f1_score, balanced_accuracy_score, accuracy_score, confusion_matrix
 from datetime import datetime
@@ -36,7 +36,7 @@ from models.model_vit_radon import HicoTransfromerRadon
 torch.autograd.set_detect_anomaly(True)
 # if frozen bigger learning rate
 CFG: Dict[str, Any] = {
-    "use_wandb": True,
+    "use_wandb": False,
     "project": "ultrasound-videos", 
     "model": "transformer",
     "use_separate_transformer": False,
@@ -48,15 +48,15 @@ CFG: Dict[str, Any] = {
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":'/l/users/alya.almsouti/Ultrasound/2_fold/4_Classes',
+    "splits_dir":'/l/users/alya.almsouti/Ultrasound/5_fold/4_Classes',
     "frames_root":'/l/users/alya.almsouti/Ultrasound/Lung_Database_Frames',
     "n_splits" : 2,
     "img_size": 224,
     "num_classes": 4,
     "max_len" : 150,
-    "train_aug" : True,
+    "extreme_aug" : False,
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -65,7 +65,8 @@ CFG: Dict[str, Any] = {
     "learning_rate": 1e-5,
     "weight_decay": 0.01,
     # "warmup_ratio": 0.1,     # 10% steps for warmup
-    "freeze_backbone": False,
+    "freeze_backbone": 2, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing
+    "average_and_concat" : True, 
     "seed": 42,
     "print_every": 50,
     "patience": 10,      
@@ -77,17 +78,24 @@ CFG: Dict[str, Any] = {
     "nhead": 1,
     "num_layers": 1,        
     "dim_feedforward": 512,
-    "dropout": 0.8,
-    "p_proj_dropout":0.8,
-    "p_cat_dropout" : 0.8,
-    "add_new_dropout_layer" : 0.8,
-    "state_dict_path": '/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth',
+    "dropout": 0.5,
+    "p_proj_dropout":0.5,
+    "p_cat_dropout" : 0.5,
+    "add_new_dropout_layer" :0,
+    "state_dict_path": '/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth',
 
-    "save_dir": "/l/users/alya.almsouti/checkpoints",
+    "save_dir": "/home/alyaalmsouti/VideoWise/checkpoints",
 }
+# get env
+from dotenv import load_dotenv
+load_dotenv()
+HPC = os.getenv("HPC")
+if HPC:
+    CFG["state_dict_path"] = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth" 
+    CFG["save_dir"] = "/l/users/alya.almsouti/checkpoints"
 
 WANDB_KEYS = [
-    "add_new_dropout_layer","add_radon","backbone","batch_size","dim_feedforward","dropout",
+    "add_new_dropout_layer","add_radon","average_and_concat","backbone","batch_size","extreme_aug", "dim_feedforward","dropout",
     "embedding_dim","epochs","equal_batches","freeze_backbone","learning_rate","max_len","momentum","model",
     "nesterov","nhead","num_classes","num_layers","num_workers","optimizer","p_cat_dropout","p_proj_dropout",
     "target_per_epoch","use_separate_transformer","weight_decay"
@@ -345,7 +353,7 @@ def main():
 
 
     # datasets / loaders
-    if cfg["train_aug"]:
+    if cfg["extreme_aug"]:
         train_transforms = T.Compose(
                 [
                     T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
@@ -366,7 +374,11 @@ def main():
             [
                 T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
                 T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
+                T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.3, 1.0))], p=0.8),
+                T.RandomHorizontalFlip(0.5),
+                T.RandomApply([T.RandomRotation(degrees=10)], p=0.8),
                 T.ToTensor(),
+                T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
                 T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
             ]
         )
@@ -476,7 +488,8 @@ def main():
                 p_proj=cfg["p_proj_dropout"],
                 p_cat=cfg["p_cat_dropout"],
                 radon_type=cfg["add_radon"],
-                use_separate_transformer=cfg["use_separate_transformer"]
+                use_separate_transformer=cfg["use_separate_transformer"],
+                average_and_concat=cfg["average_and_concat"]
             )
         elif cfg["model"] == '1dcnn':
             model = Hico1DCNN(

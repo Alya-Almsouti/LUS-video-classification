@@ -35,9 +35,16 @@ class SinusoidalPositionalEncoding(nn.Module):
 
 
 class HicoTransfromer(nn.Module):
-    def __init__(self,state_dict_path, embedding_dim=256, num_classes=5, nhead = 4, num_layers = 4, dim_feedforward = 512, dropout = 0.1, freeze_image_encoder=False, backbone='resnet50', add_new_dropout_layer=0, p_proj=0.5, p_cat=0.5):
+    def __init__(self,state_dict_path, embedding_dim=256, num_classes=5,
+                nhead = 4, num_layers = 4, dim_feedforward = 512, dropout = 0.1,
+                freeze_image_encoder=0, backbone='resnet50',
+                add_new_dropout_layer=0, p_proj=0.5, p_cat=0.5, average_and_concat = True):
         super(HicoTransfromer, self).__init__()
+
         self.backbone=backbone
+        self.average_and_concat = average_and_concat
+
+        # === IMAGE ENCODER ==============================
         self._init_image_encoder(embedding_dim,state_dict_path, p_proj, p_cat)
         if backbone == 'resnet50_projected':
             self.proj = nn.Linear(2048, embedding_dim)
@@ -66,15 +73,19 @@ class HicoTransfromer(nn.Module):
         self.transformer = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
 
         self.norm = nn.LayerNorm(embedding_dim)
+
+        final_layer_in_dim = embedding_dim
+        if average_and_concat:
+            final_layer_in_dim += embedding_dim
         if add_new_dropout_layer!=0:
             self.head = nn.Sequential(               
-            nn.Dropout(p=add_new_dropout_layer),
-            nn.Linear(embedding_dim, num_classes)
+                nn.Dropout(p=add_new_dropout_layer),
+                nn.Linear(final_layer_in_dim, num_classes)
         )
         else:
-            self.head = nn.Linear(embedding_dim, num_classes)
-
-        if freeze_image_encoder:
+            self.head = nn.Linear(final_layer_in_dim, num_classes)
+        self.freeze_image_encoder=freeze_image_encoder
+        if freeze_image_encoder > 0:
             for p in self.image_encoder.parameters():
                 p.requires_grad = False
             if self.backbone == 'usfm_projected':
@@ -88,13 +99,16 @@ class HicoTransfromer(nn.Module):
                 for param in self.image_encoder.fc.parameters():
                     param.requires_grad = True
 
+        if freeze_image_encoder == 2:
+            self.linear_probe_layer = nn.Linear(embedding_dim, embedding_dim)
+
         print('inside init model: embedding dim:', embedding_dim, 'forward dim:', dim_feedforward)
 
     def _init_image_encoder(self, embedding_dim,state_dict_path,p_proj, p_cat):
         if self.backbone == 'hico':
             self.image_encoder = ResNetUSCL(embedding_dim,p_proj, p_cat)
             if not state_dict_path:
-                state_dict_path = "/home/alya.almsouti/Desktop/Thesis/HiCo/checkpoints/HiCo/checkpoint_1/best_model.pth"
+                state_dict_path = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
             print('Loading from ', state_dict_path, '...')
             state_dict = torch.load(state_dict_path)
             new_dict = {k: state_dict[k] for k in list(state_dict.keys())
@@ -133,6 +147,8 @@ class HicoTransfromer(nn.Module):
         frame_embeddings = self.image_encoder(x)
         if self.backbone == 'resnet50_projected' or self.backbone == 'usfm_projected':
             frame_embeddings = self.proj(frame_embeddings)
+        if self.freeze_image_encoder == 2:
+            frame_embeddings = self.linear_probe_layer(frame_embeddings)
         frame_embeddings = frame_embeddings.reshape(batch_size, num_frames, -1)  # (batch size,frames,embedding dim)
 
         z_before_cls = self.posenc(frame_embeddings)                      # (B, T, D)
@@ -146,7 +162,10 @@ class HicoTransfromer(nn.Module):
         key_padding_mask = torch.cat([cls_pad, key_padding_mask], dim=1) # (B, T+1)
         # Encode with Transformer
         z = self.transformer(z, src_key_padding_mask=key_padding_mask)  # (B, T+1, D)
-        vid_emb = self.norm(z[:, 0, :])                         # (B, D)
+        if self.average_and_concat:
+            vid_emb = self.norm(torch.cat([z[:, 0, :], z[:, 1:, :].mean(dim=1)], dim=-1))
+        else:
+            vid_emb = self.norm(z[:, 0, :])                         # (B, D)
 
         logits = self.head(vid_emb)                             # (B, num_classes)
         if return_embeddings:
