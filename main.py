@@ -49,6 +49,7 @@ if HPC == True:
     print('inside')
 CFG: Dict[str, Any] = {
     "use_wandb": True,
+    "use_wandb": True,
     "project": "ultrasound-videos", 
     "model": "transformer",
     "use_separate_transformer": False,
@@ -68,7 +69,7 @@ CFG: Dict[str, Any] = {
     "max_len" : 150,
     "extreme_aug" : True,
     # training
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -87,7 +88,7 @@ CFG: Dict[str, Any] = {
     "nesterov": True,   
 
     "embedding_dim": 256,
-    "nhead": 1,
+    "nhead": 4,
     "num_layers": 1,        
     "dim_feedforward": 512,
     "dropout": 0.5,

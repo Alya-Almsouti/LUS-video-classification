@@ -72,11 +72,13 @@ class HicoTransfromer(nn.Module):
         
         self.transformer = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
 
-        self.norm = nn.LayerNorm(embedding_dim)
 
         final_layer_in_dim = embedding_dim
         if average_and_concat:
             final_layer_in_dim += embedding_dim
+
+        self.norm = nn.LayerNorm(final_layer_in_dim)
+        
         if add_new_dropout_layer!=0:
             self.head = nn.Sequential(               
                 nn.Dropout(p=add_new_dropout_layer),
