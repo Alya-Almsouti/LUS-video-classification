@@ -86,10 +86,14 @@ CFG: Dict[str, Any] = {
 
     "save_dir": "/home/alyaalmsouti/VideoWise/checkpoints",
 }
-HPC = True
+# get env
+from dotenv import load_dotenv
+load_dotenv()
+HPC = os.getenv("HPC")
 if HPC:
     CFG["state_dict_path"] = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth" 
     CFG["save_dir"] = "/l/users/alya.almsouti/checkpoints"
+
 WANDB_KEYS = [
     "add_new_dropout_layer","add_radon","average_and_concat","backbone","batch_size","extreme_aug", "dim_feedforward","dropout",
     "embedding_dim","epochs","equal_batches","freeze_backbone","learning_rate","max_len","momentum","model",
