@@ -36,7 +36,7 @@ from models.model_vit_radon import HicoTransfromerRadon
 torch.autograd.set_detect_anomaly(True)
 # if frozen bigger learning rate
 CFG: Dict[str, Any] = {
-    "use_wandb": False,
+    "use_wandb": True,
     "project": "ultrasound-videos", 
     "model": "transformer",
     "use_separate_transformer": False,
@@ -48,15 +48,15 @@ CFG: Dict[str, Any] = {
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":'/l/users/alya.almsouti/Ultrasound/5_fold/4_Classes',
+    "splits_dir":'/l/users/alya.almsouti/Ultrasound/4_Classes',
     "frames_root":'/l/users/alya.almsouti/Ultrasound/Lung_Database_Frames',
-    "n_splits" : 2,
+    "n_splits" :5,
     "img_size": 224,
     "num_classes": 4,
     "max_len" : 150,
     "extreme_aug" : False,
     # training
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -75,7 +75,7 @@ CFG: Dict[str, Any] = {
     "nesterov": True,   
 
     "embedding_dim": 256,
-    "nhead": 1,
+    "nhead": 4,
     "num_layers": 1,        
     "dim_feedforward": 512,
     "dropout": 0.5,
