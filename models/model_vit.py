@@ -112,7 +112,7 @@ class HicoTransfromer(nn.Module):
             if not state_dict_path:
                 state_dict_path = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
             print('Loading from ', state_dict_path, '...')
-            state_dict = torch.load(state_dict_path)
+            state_dict = torch.load(state_dict_path, map_location="cpu")
             new_dict = {k: state_dict[k] for k in list(state_dict.keys())
                         if not (k.startswith('l')
                                 | k.startswith('fc'))}  # # discard MLP and fc
