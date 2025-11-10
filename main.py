@@ -38,11 +38,11 @@ torch.autograd.set_detect_anomaly(True)
 from dotenv import load_dotenv
 load_dotenv()
 HPC = os.getenv("HPC")
-print("HPXL", type(HPC))
+print("HPXL", type(HPC), HPC)
 state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
 save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
 dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
-if HPC == True:
+if HPC == "True":
     state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
     dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
@@ -60,7 +60,7 @@ CFG: Dict[str, Any] = {
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":f'{dataset_root_dir}5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "n_splits" : 5,
     "img_size": 224,
@@ -77,8 +77,8 @@ CFG: Dict[str, Any] = {
     "learning_rate": 1e-5,
     "weight_decay": 0.01,
     # "warmup_ratio": 0.1,     # 10% steps for warmup
-    "freeze_backbone": 2, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing
-    "average_and_concat" : True, 
+    "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing
+    "average_and_concat" : False, 
     "seed": 42,
     "print_every": 50,
     "patience": 10,      
