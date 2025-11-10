@@ -49,7 +49,6 @@ if HPC == True:
     print('inside')
 CFG: Dict[str, Any] = {
     "use_wandb": True,
-    "use_wandb": True,
     "project": "ultrasound-videos", 
     "model": "transformer",
     "use_separate_transformer": False,
@@ -61,15 +60,15 @@ CFG: Dict[str, Any] = {
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
-    "n_splits" : 2,
+    "n_splits" : 5,
     "img_size": 224,
     "num_classes": 4,
     "max_len" : 150,
     "extreme_aug" : True,
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -78,7 +77,7 @@ CFG: Dict[str, Any] = {
     "learning_rate": 1e-5,
     "weight_decay": 0.01,
     # "warmup_ratio": 0.1,     # 10% steps for warmup
-    "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing
+    "freeze_backbone": 2, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing
     "average_and_concat" : True, 
     "seed": 42,
     "print_every": 50,
@@ -88,12 +87,12 @@ CFG: Dict[str, Any] = {
     "nesterov": True,   
 
     "embedding_dim": 256,
-    "nhead": 4,
+    "nhead": 1,
     "num_layers": 1,        
     "dim_feedforward": 512,
     "dropout": 0.5,
-    "p_proj_dropout":0.5,
-    "p_cat_dropout" : 0.5,
+    "p_proj_dropout":0,
+    "p_cat_dropout" : 0,
     "add_new_dropout_layer" :0,
     "state_dict_path": state_dict_path_dir,
 
@@ -103,7 +102,7 @@ CFG: Dict[str, Any] = {
 
 
 WANDB_KEYS = [
-    "add_new_dropout_layer","add_radon","average_and_concat","backbone","batch_size","extreme_aug", "dim_feedforward","dropout",
+    "add_new_dropout_layer","add_radon","average_and_concat","backbone","batch_size","extreme_aug","device", "dim_feedforward","dropout",
     "embedding_dim","epochs","equal_batches","freeze_backbone","learning_rate","max_len","momentum","model",
     "nesterov","nhead","num_classes","num_layers","num_workers","optimizer","p_cat_dropout","p_proj_dropout",
     "target_per_epoch","use_separate_transformer","weight_decay"
@@ -630,8 +629,9 @@ def main():
             else:
                 epochs_no_improve += 1
 
+            print("REMOVED SAVING 1, 5, 10, 30 epochs")
             epoch_pass = None
-            if epoch in [1, 5, 10, 30]:
+            if HPC and epoch in [1, 5, 10, 30]:
                 epoch_pass = epoch
             
             last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics,train_metrics,cfg["num_classes"], epoch_pass)
