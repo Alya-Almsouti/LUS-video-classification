@@ -55,8 +55,8 @@ CFG: Dict[str, Any] = {
     "backbone":"hico",
     "add_radon":0,
 
-    # "resume" : "/l/users/alya.almsouti/checkpoints/transformer_hico_unfrozen_adamw_20251103_141249",
-    # "resume_run_id":"xuqn0t27",
+    "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_160848",
+    "resume_run_id":"1n4exk6s",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
@@ -66,7 +66,7 @@ CFG: Dict[str, Any] = {
     "img_size": 224,
     "num_classes": 4,
     "max_len" : 150,
-    "extreme_aug" : True,
+    "extreme_aug" : False,
     # training
     "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
@@ -75,10 +75,12 @@ CFG: Dict[str, Any] = {
     "target_per_epoch": 200,  
     "num_workers": 2,
     "learning_rate": 1e-5,
+    "backbone_learning_rate": 1e-6,
     "weight_decay": 0.01,
     # "warmup_ratio": 0.1,     # 10% steps for warmup
-    "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing
-    "average_and_concat" : False, 
+    "freeze_backbone": 3, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing, 3 linear probing then full finetuning
+    "probing_epochs":5,
+    "average_and_concat" : True, 
     "seed": 42,
     "print_every": 50,
     "patience": 10,      
@@ -102,9 +104,9 @@ CFG: Dict[str, Any] = {
 
 
 WANDB_KEYS = [
-    "add_new_dropout_layer","add_radon","average_and_concat","backbone","batch_size","extreme_aug","device", "dim_feedforward","dropout",
+    "add_new_dropout_layer","add_radon","average_and_concat","backbone","backbone_learning_rate","batch_size","extreme_aug","device", "dim_feedforward","dropout",
     "embedding_dim","epochs","equal_batches","freeze_backbone","learning_rate","max_len","momentum","model",
-    "nesterov","nhead","num_classes","num_layers","num_workers","optimizer","p_cat_dropout","p_proj_dropout",
+    "nesterov","nhead","num_classes","num_layers","num_workers","optimizer","p_cat_dropout","p_proj_dropout","probing_epochs","splits_dir",
     "target_per_epoch","use_separate_transformer","weight_decay"
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
@@ -587,6 +589,8 @@ def main():
             train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, scheduler, device, cfg)
             val_metrics = validate_one_epoch(model, val_loader, val_criterion, device, cfg)
 
+
+
             history["train_loss"].append(train_metrics['loss'])
             history["train_f1"].append(train_metrics['f1_macro'])
             history["val_loss"].append(val_metrics['loss'])
@@ -631,7 +635,7 @@ def main():
 
             print("REMOVED SAVING 1, 5, 10, 30 epochs")
             epoch_pass = None
-            if HPC and epoch in [1, 5, 10, 30]:
+            if HPC == 'True' and epoch in [1, 5, 10, 30]:
                 epoch_pass = epoch
             
             last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics,train_metrics,cfg["num_classes"], epoch_pass)
@@ -640,6 +644,19 @@ def main():
             # if best_path and cfg["use_wandb"]:
             #     wandb.save(best_path)
 
+            if cfg['freeze_backbone'] == 3 and epoch == cfg['probing_epochs']:
+                model.enable_full_finetuning()
+                trainable_params = filter(lambda p: p.requires_grad, model.parameters())
+                bb_params = list(model.image_encoder.parameters())
+                rest_params = [p for n,p in model.named_parameters()
+                   if p.requires_grad and not n.startswith("image_encoder")]
+                lr_prev = optimizer.param_groups[0]["lr"]
+                if opt_name == "adamw":
+                    optimizer = optim.AdamW([
+                        {"params": bb_params,   "lr": cfg["backbone_learning_rate"], "weight_decay": cfg["weight_decay"]},
+                        {"params": rest_params, "lr": lr_prev, "weight_decay": cfg["weight_decay"]},
+                    ])
+            
             # early stopping
             if epochs_no_improve >= cfg["patience"]:
                 print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
