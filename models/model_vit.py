@@ -86,6 +86,7 @@ class HicoTransfromer(nn.Module):
         )
         else:
             self.head = nn.Linear(final_layer_in_dim, num_classes)
+
         self.freeze_image_encoder=freeze_image_encoder
         if freeze_image_encoder > 0:
             for p in self.image_encoder.parameters():
@@ -101,7 +102,7 @@ class HicoTransfromer(nn.Module):
                 for param in self.image_encoder.fc.parameters():
                     param.requires_grad = True
 
-        if freeze_image_encoder == 2:
+        if freeze_image_encoder == 2 or freeze_image_encoder == 3:
             self.linear_probe_layer = nn.Linear(embedding_dim, embedding_dim)
 
         print('inside init model: embedding dim:', embedding_dim, 'forward dim:', dim_feedforward)
@@ -138,6 +139,17 @@ class HicoTransfromer(nn.Module):
 
         print('LOADED: ', self.backbone)
 
+    def enable_full_finetuning(self):
+        """Unfreeze backbone and remove linear probe layer (if present)."""
+        # Unfreeze the backbone
+        for p in self.image_encoder.parameters():
+            p.requires_grad = True
+        # Disable linear probe layer if it exists
+        if hasattr(self, "linear_probe_layer"):
+            self.linear_probe_layer = nn.Identity()
+            print("Linear probe layer disabled; full fine-tuning enabled.")
+        self.freeze_image_encoder = 0
+    
     def forward(self, x, attn_mask, return_embeddings=False):
         """
             x: input of dimension(batch_size, num_frames, channels, height, width)
@@ -149,7 +161,7 @@ class HicoTransfromer(nn.Module):
         frame_embeddings = self.image_encoder(x)
         if self.backbone == 'resnet50_projected' or self.backbone == 'usfm_projected':
             frame_embeddings = self.proj(frame_embeddings)
-        if self.freeze_image_encoder == 2:
+        if self.freeze_image_encoder == 2 or self.freeze_image_encoder == 3:
             frame_embeddings = self.linear_probe_layer(frame_embeddings)
         frame_embeddings = frame_embeddings.reshape(batch_size, num_frames, -1)  # (batch size,frames,embedding dim)
 
