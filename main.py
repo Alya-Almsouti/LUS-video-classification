@@ -55,8 +55,8 @@ CFG: Dict[str, Any] = {
     "backbone":"hico",
     "add_radon":0,
 
-    # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_161039",
-    # "resume_run_id":"rb0qskc9",
+    "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_160848",
+    "resume_run_id":"1n4exk6s",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
@@ -65,13 +65,13 @@ CFG: Dict[str, Any] = {
     "n_splits" : 5,
     "img_size": 224,
     "num_classes": 4,
-    "max_len" : 50,
+    "max_len" : 150,
     "extreme_aug" : False,
     # training
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
-    "batch_size": 8,
-    "equal_batches": True,
+    "batch_size": 2,
+    "equal_batches": False,
     "target_per_epoch": 200,  
     "num_workers": 2,
     "learning_rate": 1e-5,
