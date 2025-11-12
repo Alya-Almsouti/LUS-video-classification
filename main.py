@@ -55,12 +55,12 @@ CFG: Dict[str, Any] = {
     "backbone":"hico",
     "add_radon":0,
 
-    "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_160848",
-    "resume_run_id":"1n4exk6s",
+    # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_160848",
+    # "resume_run_id":"1n4exk6s",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}split_by_device/Vave/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "n_splits" : 5,
     "img_size": 224,
@@ -68,7 +68,7 @@ CFG: Dict[str, Any] = {
     "max_len" : 150,
     "extreme_aug" : False,
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:d3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -127,10 +127,12 @@ def plot_and_save_confusion_matrix(cm_norm, save_path, class_names=None, title="
     plt.title(title, fontsize=14)
     plt.colorbar(im, fraction=0.046, pad=0.04)
 
+    current_num_classes = len(cm_norm[0])
+    # print('cm_norm', cm_norm)
     # Add text values
     thresh = cm_norm.max() / 2.0
-    for i in range(num_classes):
-        for j in range(num_classes):
+    for i in range(current_num_classes):
+        for j in range(current_num_classes):
             val = cm_norm[i, j]
             plt.text(
                 j, i, f"{val:.2f}",
