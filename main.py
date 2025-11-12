@@ -68,7 +68,7 @@ CFG: Dict[str, Any] = {
     "max_len" : 150,
     "extreme_aug" : False,
     # training
-    "device": "cuda:d3" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -701,7 +701,7 @@ def main():
                 break
 
         print(f"FOLD {fold} Training finished.")
-        save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, cfg['save_dir'], exp_name)
+        save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, cfg['save_dir'], exp_name, fold)
 
         if cfg["use_wandb"]:
             wandb.finish()
