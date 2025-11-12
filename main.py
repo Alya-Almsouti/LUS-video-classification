@@ -68,7 +68,7 @@ CFG: Dict[str, Any] = {
     "max_len" : 150,
     "extreme_aug" : False,
     # training
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -466,7 +466,7 @@ def main():
         
         train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],cfg['add_radon'], transform=train_transforms)
         val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],cfg['add_radon'], transform=val_transforms)
-
+        print('Train and Val set sizes', len(train_set), len(val_set))
         if cfg['equal_batches']:
             per_batch = cfg['batch_size'] // cfg['num_classes']
             batch_sampler = FixedMixStratifiedBatchSampler(
