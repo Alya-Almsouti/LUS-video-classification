@@ -342,6 +342,42 @@ def apply_tgc(image, n_lines=4, sigma_strength=0.05):
     tgc_filter = tgc_filter.unsqueeze(0).expand_as(image)
     return image + tgc_filter
 
+def save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, save_dir, exp_name, fold):
+     # save the average metrics
+    val_metrics_to_avg = list(best_val_metrics.values())
+    val_metric_names = val_metrics_to_avg[0].keys()
+
+    val_summary_stats = {}
+    val_summary_stats['fold'] = fold
+    for metric in val_metric_names:
+        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
+            continue
+        values = [m[metric] for m in val_metrics_to_avg]
+        val_summary_stats[metric] = {
+            "mean": float(np.mean(values)),
+            "std": float(np.std(values))
+        }
+
+    # Save summary to JSON
+    val_summary_path = os.path.join(save_dir, exp_name, "final_metrics.json")
+    with open(val_summary_path, "w") as f:
+        json.dump(val_summary_stats, f, indent=4)
+
+    train_metrics_to_avg = list(corresponding_train_metrics.values())
+    train_metrics_names = train_metrics_to_avg[0].keys()
+    train_summary_stats = {}
+    train_summary_stats['fold'] = fold
+    for metric in train_metrics_names:
+        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
+            continue
+        values = [m[metric] for m in train_metrics_to_avg]
+        train_summary_stats[metric] = {
+            "mean": float(np.mean(values)),
+            "std": float(np.std(values))
+        }
+    train_summary_path = os.path.join(save_dir, exp_name, "final_metrics_train.json")
+    with open(train_summary_path, "w") as f:
+        json.dump(train_summary_stats, f, indent=4)
 # =========================
 # Main
 # =========================
@@ -663,6 +699,7 @@ def main():
                 break
 
         print(f"FOLD {fold} Training finished.")
+        save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, cfg['save_dir'], exp_name)
 
         if cfg["use_wandb"]:
             wandb.finish()
@@ -673,41 +710,6 @@ def main():
         json.dump(cfg, f, indent=4)
     print(f"Config saved to {config_path}")
 
-    # save the average metrics
-    val_metrics_to_avg = list(best_val_metrics.values())
-    val_metric_names = val_metrics_to_avg[0].keys()
 
-    val_summary_stats = {}
-    for metric in val_metric_names:
-        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
-            continue
-        values = [m[metric] for m in val_metrics_to_avg]
-        val_summary_stats[metric] = {
-            "mean": float(np.mean(values)),
-            "std": float(np.std(values))
-        }
-
-    # Save summary to JSON
-    val_summary_path = os.path.join(cfg["save_dir"], exp_name, "final_metrics.json")
-    with open(val_summary_path, "w") as f:
-        json.dump(val_summary_stats, f, indent=4)
-
-    train_metrics_to_avg = list(corresponding_train_metrics.values())
-    train_metrics_names = train_metrics_to_avg[0].keys()
-    train_summary_stats = {}
-    for metric in train_metrics_names:
-        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
-            continue
-        values = [m[metric] for m in train_metrics_to_avg]
-        train_summary_stats[metric] = {
-            "mean": float(np.mean(values)),
-            "std": float(np.std(values))
-        }
-    train_summary_path = os.path.join(cfg["save_dir"], exp_name, "final_metrics_train.json")
-    with open(train_summary_path, "w") as f:
-        json.dump(train_summary_stats, f, indent=4)
-
-
-    print(f"Saved mean/std summary to {val_summary_path}")
 if __name__ == "__main__":
     main()
