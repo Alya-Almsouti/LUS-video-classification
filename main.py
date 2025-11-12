@@ -55,8 +55,8 @@ CFG: Dict[str, Any] = {
     "backbone":"hico",
     "add_radon":0,
 
-    "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_160848",
-    "resume_run_id":"1n4exk6s",
+    # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_160848",
+    # "resume_run_id":"1n4exk6s",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",

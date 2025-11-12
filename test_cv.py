@@ -64,6 +64,7 @@ def make_model(cfg, device):
             p_proj=p_proj,
             p_cat=p_cat,
         )
+        
     elif cfg["model"] == "transformer_with_radon":
         model = HicoTransfromerRadon(
             state_dict_path=cfg["state_dict_path"],
@@ -182,7 +183,7 @@ def evaluate_fold(cfg, fold, exp_dir,set_used = "val", multiple_passes=False, K=
 
     # --- inference ---
     model.eval()
-    all_preds, all_labels = [], []
+    all_preds, all_labels, all_ids= [], [],[]
 
     if multiple_passes:
         num_predictions = []
@@ -227,6 +228,7 @@ def evaluate_fold(cfg, fold, exp_dir,set_used = "val", multiple_passes=False, K=
             images = batch[0].to(device, non_blocking=True)
             labels = batch[2].to(device, non_blocking=True)
             attn_mask = batch[3].to(device, non_blocking=True)
+            ids = batch[4]
             if add_radon:
                 radon_values = batch[-1].to(device, non_blocking=True)
                 logits = model(images, radon_values, attn_mask)
@@ -234,9 +236,16 @@ def evaluate_fold(cfg, fold, exp_dir,set_used = "val", multiple_passes=False, K=
                 logits = model(images, attn_mask)
 
             preds = logits.argmax(dim=1)
+            all_ids.extend(ids)
             all_preds.extend(preds.detach().cpu().tolist())
             all_labels.extend(labels.detach().cpu().tolist())
     
+    predictions_df = pd.DataFrame({
+        "patinet_ids": all_ids,
+        "labels": all_labels,
+        "predictions": all_preds
+    })
+    predictions_df.to_csv(f'{out_dir}/predictions_fold_{fold}', index=False)
     all_preds = np.array(all_preds)
     all_labels = np.array(all_labels)
 

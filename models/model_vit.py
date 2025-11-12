@@ -144,11 +144,6 @@ class HicoTransfromer(nn.Module):
         # Unfreeze the backbone
         for p in self.image_encoder.parameters():
             p.requires_grad = True
-        # Disable linear probe layer if it exists
-        if hasattr(self, "linear_probe_layer"):
-            self.linear_probe_layer = nn.Identity()
-            print("Linear probe layer disabled; full fine-tuning enabled.")
-        self.freeze_image_encoder = 0
     
     def forward(self, x, attn_mask, return_embeddings=False):
         """
