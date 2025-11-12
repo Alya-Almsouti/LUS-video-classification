@@ -60,7 +60,7 @@ CFG: Dict[str, Any] = {
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}split_by_device/Vave/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "n_splits" : 5,
     "img_size": 224,
@@ -68,7 +68,7 @@ CFG: Dict[str, Any] = {
     "max_len" : 150,
     "extreme_aug" : False,
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:d3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -127,10 +127,12 @@ def plot_and_save_confusion_matrix(cm_norm, save_path, class_names=None, title="
     plt.title(title, fontsize=14)
     plt.colorbar(im, fraction=0.046, pad=0.04)
 
+    current_num_classes = len(cm_norm[0])
+    # print('cm_norm', cm_norm)
     # Add text values
     thresh = cm_norm.max() / 2.0
-    for i in range(num_classes):
-        for j in range(num_classes):
+    for i in range(current_num_classes):
+        for j in range(current_num_classes):
             val = cm_norm[i, j]
             plt.text(
                 j, i, f"{val:.2f}",
@@ -342,6 +344,42 @@ def apply_tgc(image, n_lines=4, sigma_strength=0.05):
     tgc_filter = tgc_filter.unsqueeze(0).expand_as(image)
     return image + tgc_filter
 
+def save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, save_dir, exp_name, fold):
+     # save the average metrics
+    val_metrics_to_avg = list(best_val_metrics.values())
+    val_metric_names = val_metrics_to_avg[0].keys()
+
+    val_summary_stats = {}
+    val_summary_stats['fold'] = fold
+    for metric in val_metric_names:
+        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
+            continue
+        values = [m[metric] for m in val_metrics_to_avg]
+        val_summary_stats[metric] = {
+            "mean": float(np.mean(values)),
+            "std": float(np.std(values))
+        }
+
+    # Save summary to JSON
+    val_summary_path = os.path.join(save_dir, exp_name, "final_metrics.json")
+    with open(val_summary_path, "w") as f:
+        json.dump(val_summary_stats, f, indent=4)
+
+    train_metrics_to_avg = list(corresponding_train_metrics.values())
+    train_metrics_names = train_metrics_to_avg[0].keys()
+    train_summary_stats = {}
+    train_summary_stats['fold'] = fold
+    for metric in train_metrics_names:
+        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
+            continue
+        values = [m[metric] for m in train_metrics_to_avg]
+        train_summary_stats[metric] = {
+            "mean": float(np.mean(values)),
+            "std": float(np.std(values))
+        }
+    train_summary_path = os.path.join(save_dir, exp_name, "final_metrics_train.json")
+    with open(train_summary_path, "w") as f:
+        json.dump(train_summary_stats, f, indent=4)
 # =========================
 # Main
 # =========================
@@ -663,6 +701,7 @@ def main():
                 break
 
         print(f"FOLD {fold} Training finished.")
+        save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, cfg['save_dir'], exp_name)
 
         if cfg["use_wandb"]:
             wandb.finish()
@@ -673,41 +712,6 @@ def main():
         json.dump(cfg, f, indent=4)
     print(f"Config saved to {config_path}")
 
-    # save the average metrics
-    val_metrics_to_avg = list(best_val_metrics.values())
-    val_metric_names = val_metrics_to_avg[0].keys()
 
-    val_summary_stats = {}
-    for metric in val_metric_names:
-        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
-            continue
-        values = [m[metric] for m in val_metrics_to_avg]
-        val_summary_stats[metric] = {
-            "mean": float(np.mean(values)),
-            "std": float(np.std(values))
-        }
-
-    # Save summary to JSON
-    val_summary_path = os.path.join(cfg["save_dir"], exp_name, "final_metrics.json")
-    with open(val_summary_path, "w") as f:
-        json.dump(val_summary_stats, f, indent=4)
-
-    train_metrics_to_avg = list(corresponding_train_metrics.values())
-    train_metrics_names = train_metrics_to_avg[0].keys()
-    train_summary_stats = {}
-    for metric in train_metrics_names:
-        if metric in ["confusion_matrix", "confusion_matrix_norm"]:
-            continue
-        values = [m[metric] for m in train_metrics_to_avg]
-        train_summary_stats[metric] = {
-            "mean": float(np.mean(values)),
-            "std": float(np.std(values))
-        }
-    train_summary_path = os.path.join(cfg["save_dir"], exp_name, "final_metrics_train.json")
-    with open(train_summary_path, "w") as f:
-        json.dump(train_summary_stats, f, indent=4)
-
-
-    print(f"Saved mean/std summary to {val_summary_path}")
 if __name__ == "__main__":
     main()
