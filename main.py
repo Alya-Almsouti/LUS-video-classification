@@ -60,7 +60,7 @@ CFG: Dict[str, Any] = {
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
-    "splits_dir":f'{dataset_root_dir}split_by_device/Vave/5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "n_splits" : 5,
     "img_size": 224,
@@ -68,14 +68,14 @@ CFG: Dict[str, Any] = {
     "max_len" : 150,
     "extreme_aug" : False,
     # training
-    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
-    "target_per_epoch": 200,  
+    "target_per_epoch": 100,  
     "num_workers": 2,
-    "learning_rate": 1e-5,
-    "backbone_learning_rate": 1e-6,
+    "learning_rate": 1e-4,
+    "backbone_learning_rate": 5e-6,
     "weight_decay": 0.01,
     # "warmup_ratio": 0.1,     # 10% steps for warmup
     "freeze_backbone": 3, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing, 3 linear probing then full finetuning
