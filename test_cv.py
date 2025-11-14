@@ -245,7 +245,7 @@ def evaluate_fold(cfg, fold, exp_dir,set_used = "val", multiple_passes=False, K=
         "labels": all_labels,
         "predictions": all_preds
     })
-    predictions_df.to_csv(f'{out_dir}/predictions_fold_{fold}', index=False)
+    predictions_df.to_csv(f'{out_dir}/predictions_fold_{fold}.csv]]==', index=False)
     all_preds = np.array(all_preds)
     all_labels = np.array(all_labels)
 
