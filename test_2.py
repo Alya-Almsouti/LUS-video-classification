@@ -104,7 +104,7 @@ class MultiSampleWrapper(torch.utils.data.Dataset):
         return torch.stack(vids), labels[0], ids[0]
 
 @torch.no_grad()
-def evaluate_fold(cfgb, cfgc, fold, exp_dir_bline, exp_dir_cons,set_used = "val", multiple_passes=False, K=7):
+def evaluate_fold(cfgb, cfgc,cfgh, fold, exp_dir_bline, exp_dir_cons,exp_dir_healthy,set_used = "val", multiple_passes=False, K=7):
     """
     Evaluate best.pt from fold_{fold} on the VAL set of that same fold (as in training).
     Saves artifacts into exp_dir/test_results/fold_{fold}/
@@ -123,8 +123,8 @@ def evaluate_fold(cfgb, cfgc, fold, exp_dir_bline, exp_dir_cons,set_used = "val"
     os.makedirs(out_dir, exist_ok=True)
 
     # --- data split: read the same CSVs used in training ---
-    splits_dir = '/l/users/alya.almsouti/Ultrasound/4_Classes'
-    frames_root = '/l/users/alya.almsouti/Ultrasound/Lung_Database_Frames'
+    splits_dir = '/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/4_Classes'
+    frames_root = '/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames'
     csv_splits = pd.read_csv(os.path.join(splits_dir, "splits.csv"))
     labels_df = pd.read_csv(os.path.join(splits_dir, "data_patient_zone_with_labels.csv"))
 
@@ -171,6 +171,15 @@ def evaluate_fold(cfgb, cfgc, fold, exp_dir_bline, exp_dir_cons,set_used = "val"
     modelc = make_model(cfgc, device)
     ckpt_pathb = os.path.join(exp_dir_bline, f"fold_{fold}", "best.pt")
     ckpt_pathc = os.path.join(exp_dir_cons, f"fold_{fold}", "best.pt")
+
+    if cfgh:
+        modelh = make_model(cfgh, device)
+
+        ckpt_pathh = os.path.join(exp_dir_healthy, f"fold_{fold}", "best.pt")
+        ckpth = torch.load(ckpt_pathh, map_location=device)
+        missing, unexpected = modelh.load_state_dict(ckpth["model_state"], strict=False)
+        modelh.eval()
+        
     # print("CKPT:: ", ckpt_path)
     # if not os.path.isfile(ckpt_path):
         # raise FileNotFoundError(f"[fold {fold}] best.pt not found: {ckpt_path}")
@@ -196,65 +205,34 @@ def evaluate_fold(cfgb, cfgc, fold, exp_dir_bline, exp_dir_cons,set_used = "val"
         completely_correct, majority_correct, minority_correct, completely_incorrect = [], [], [], []
 
     for batch in tqdm(test_loader, desc=f"Fold {fold}"):
-        if multiple_passes:
-            images = batch[0].to(device, non_blocking=True).squeeze(0)  # [K, T, C, H, W]
-            labels = batch[1].to(device, non_blocking=True)
-            ids = batch[2]
+        
+        images = batch[0].to(device, non_blocking=True)
+        images = batch[0].to(device, non_blocking=True)
+        labels = batch[2].to(device, non_blocking=True)
+        attn_mask = batch[3].to(device, non_blocking=True)
 
-            attn_mask = torch.ones(
-                images.size(0), images.size(1), dtype=torch.long, device=device
-            )
-            if add_radon:
-                radon_values = batch[-1].to(device, non_blocking=True)
-                logits = model(images, radon_values, attn_mask)
-            else:
-                logits = model(images, attn_mask)
+        logitsb = modelb(images, attn_mask)
+        logitsc = modelc(images, attn_mask)
 
-            preds_all = logits.argmax(dim=1)  # [K]
-            pred = torch.bincount(preds_all).argmax()
-            unique_preds = torch.unique(preds_all)
-            num_unique = unique_preds.numel()
-            num_predictions.append(num_unique)
+        predsb = logitsb.argmax(dim=1)
+        predsc = logitsc.argmax(dim=1)
+        
+        preds = torch.full_like(predsb, -1)
+        if cfgh:
+            logitsh = modelh(images, attn_mask)
+            predsh = logitsh.argmax(dim=1)
+            preds[(predsh == 0)] = 0
+        preds[(predsb == 0) & (predsc == 0)] = 0
+        preds[(predsb == 1) & (predsc == 0)] = 1
+        preds[(predsb == 0) & (predsc == 1)] = 2
+        preds[(predsb == 1) & (predsc == 1)] = 3
 
-            row = [ids, int(pred.item()), int(labels.item())]
-            if pred == labels:
-                if num_unique == 1:
-                    completely_correct.append(row)
-                else:
-                    majority_correct.append(row)
-            else:
-                if (labels.item() in unique_preds.cpu().tolist()):
-                    minority_correct.append(row)
-                else:
-                    completely_incorrect.append(row)
-
-            all_preds.append(int(pred.item()))
-            all_labels.append(int(labels.item()))
-        else:
-            images = batch[0].to(device, non_blocking=True)
-            labels = batch[2].to(device, non_blocking=True)
-            attn_mask = batch[3].to(device, non_blocking=True)
-            if add_radon:
-                radon_values = batch[-1].to(device, non_blocking=True)
-                logits = model(images, radon_values, attn_mask)
-            else:
-                logitsb = modelb(images, attn_mask)
-                logitsc = modelc(images, attn_mask)
-
-            predsb = logitsb.argmax(dim=1)
-            predsc = logitsc.argmax(dim=1)
-            
-            preds = torch.full_like(predsb, -1)
-            preds[(predsb == 0) & (predsc == 0)] = 0
-            preds[(predsb == 1) & (predsc == 0)] = 1
-            preds[(predsb == 0) & (predsc == 1)] = 2
-            preds[(predsb == 1) & (predsc == 1)] = 3
-            print('predsb:', predsb)
-            print('predsc:', predsc)
-            print('preds:', preds)
-            print('labels: ', labels)
-            all_preds.extend(preds.detach().cpu().tolist())
-            all_labels.extend(labels.detach().cpu().tolist())
+        print('predsb:', predsb)
+        print('predsc:', predsc)
+        print('preds:', preds)
+        print('labels: ', labels)
+        all_preds.extend(preds.detach().cpu().tolist())
+        all_labels.extend(labels.detach().cpu().tolist())
     
     all_preds = np.array(all_preds)
     all_labels = np.array(all_labels)
@@ -340,6 +318,8 @@ def main():
                         help="Experiment directory containing config.json and fold_*/best.pt")
     parser.add_argument("--exp_dir_cons", required=True, type=str,
                         help="Experiment directory containing config.json and fold_*/best.pt")
+    parser.add_argument("--exp_dir_healthy", required=False, type=str,
+                        help="Experiment directory containing config.json and fold_*/best.pt")
     parser.add_argument("--set", choices=["train","val"], default="val",
                         help="Which split of each fold to evaluate")
     parser.add_argument("--multiple_passes", type=lambda x: str(x).lower() in {"1","true","yes"}, default=False)
@@ -348,6 +328,8 @@ def main():
 
     exp_dir_bline = args.exp_dir_bline
     exp_dir_cons = args.exp_dir_cons
+    exp_dir_healthy = args.exp_dir_healthy
+
     config_path_b = os.path.join(exp_dir_bline, "config.json")
     config_path_c = os.path.join(exp_dir_cons, "config.json")
     if not os.path.isfile(config_path_b):
@@ -356,18 +338,21 @@ def main():
         cfgb = json.load(f)
     with open(config_path_c, "r") as f:
         cfgc = json.load(f)
-
+    cfgh = None
+    if exp_dir_healthy:
+        with open(os.path.join(exp_dir_healthy, "config.json"), "r") as f:
+            cfgh = json.load(f)
+            cfgh["device"] = cfgh.get("device", "cuda" if torch.cuda.is_available() else "cpu")
     cfgb["device"] = cfgb.get("device", "cuda" if torch.cuda.is_available() else "cpu")
     cfgc["device"] = cfgc.get("device", "cuda" if torch.cuda.is_available() else "cpu")
     print(cfgb)
     n_splits = int(cfgb.get("n_splits", 5))
-    print('inhere only 1 fold i want')
     per_fold = []
     for fold in range(5):
         if not os.path.isfile(os.path.join(exp_dir_bline, f"fold_{fold}", "best.pt")):
             print(f"[Skip] fold_{fold}: best.pt not found.")
             continue
-        m = evaluate_fold(cfgb,cfgc, fold, exp_dir_bline,exp_dir_cons,
+        m = evaluate_fold(cfgb,cfgc,cfgh, fold, exp_dir_bline,exp_dir_cons,exp_dir_healthy,
                           set_used=args.set,
                           multiple_passes=args.multiple_passes, K=args.K)
         per_fold.append(m)
@@ -391,7 +376,7 @@ def main():
     }
 
     # out_root = os.path.join(exp_dir, f"{args.set}_results")
-    out_root = os.path.join('hierarchical_results', f"{args.set}_results")
+    out_root = os.path.join('hierarchical_results_blines_c_h', f"{args.set}_results")
     os.makedirs(out_root, exist_ok=True)
     with open(os.path.join(out_root, "summary.json"), "w") as f:
         json.dump(summary, f, indent=4)

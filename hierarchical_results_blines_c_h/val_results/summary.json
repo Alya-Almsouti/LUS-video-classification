@@ -1,0 +1,69 @@
+{
+    "per_fold": [
+        {
+            "fold": 0,
+            "set": "val",
+            "accuracy": 0.70042194092827,
+            "balanced_accuracy": 0.6098611934625976,
+            "f1_macro": 0.5503899982932241,
+            "f1_weighted": 0.7137952718706768,
+            "n_samples": 237
+        },
+        {
+            "fold": 1,
+            "set": "val",
+            "accuracy": 0.6852589641434262,
+            "balanced_accuracy": 0.5614618728035328,
+            "f1_macro": 0.48264510357939766,
+            "f1_weighted": 0.6743838314732461,
+            "n_samples": 251
+        },
+        {
+            "fold": 2,
+            "set": "val",
+            "accuracy": 0.5411764705882353,
+            "balanced_accuracy": 0.46021021021021025,
+            "f1_macro": 0.3939946168061914,
+            "f1_weighted": 0.5438950944897359,
+            "n_samples": 255
+        },
+        {
+            "fold": 3,
+            "set": "val",
+            "accuracy": 0.7383966244725738,
+            "balanced_accuracy": 0.5778621809225258,
+            "f1_macro": 0.5321761571761572,
+            "f1_weighted": 0.7336422368067937,
+            "n_samples": 237
+        },
+        {
+            "fold": 4,
+            "set": "val",
+            "accuracy": 0.7064676616915423,
+            "balanced_accuracy": 0.6656783681214421,
+            "f1_macro": 0.586701544654826,
+            "f1_weighted": 0.7248031094228362,
+            "n_samples": 201
+        }
+    ],
+    "summary": {
+        "accuracy": {
+            "mean": 0.6743443323648096,
+            "std": 0.0688003701686099
+        },
+        "balanced_accuracy": {
+            "mean": 0.5750147651040617,
+            "std": 0.06753671145735192
+        },
+        "f1_macro": {
+            "mean": 0.5091814841019593,
+            "std": 0.06664600559435212
+        },
+        "f1_weighted": {
+            "mean": 0.6781039088126578,
+            "std": 0.07009285188709181
+        },
+        "n_folds": 5,
+        "set": "val"
+    }
+}
