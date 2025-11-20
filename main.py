@@ -64,7 +64,7 @@ CFG: Dict[str, Any] = {
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes": 4,
+    "num_classes":5,
     "max_len" : 150,
     "extreme_aug" : False,
     # training
