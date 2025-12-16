@@ -18,7 +18,7 @@ from timm.data.transforms import str_to_pil_interp
 from torch.utils.data import DataLoader
 import math
 class GroupedVideoDataset(Dataset):
-    def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,radon_type=0,transform=None):
+    def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,radon_type=0,transform=None, get_frames_chosen = True):
         self.patient_vid_ids_with_labels = []
         for row in labels_df.itertuples(index=False):
             if row.Patient_Zone_ID.split("_")[0] in patinets_list:
@@ -35,6 +35,7 @@ class GroupedVideoDataset(Dataset):
         self.radon_type = radon_type
         self.transform = transform
         self.data_set_name = os.path.basename(root_dir)
+        self.get_frames_chosen = get_frames_chosen
 
     def __len__(self):
         return len(self.patient_vid_ids_with_labels)
@@ -43,7 +44,10 @@ class GroupedVideoDataset(Dataset):
         patient_zone_id, label = self.patient_vid_ids_with_labels[idx]
         patient_zone_id_splits =patient_zone_id.split("_")
         frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
-        frame_paths = self.get_gaussian_distributed_frames(os.listdir(frames_folder))
+        if self.get_frames_chosen:
+            frame_paths, chosen_frames = self.get_gaussian_distributed_frames(os.listdir(frames_folder))
+        else:
+            frame_paths = self.get_gaussian_distributed_frames(os.listdir(frames_folder))
 
         frames = []
         for path in frame_paths:
@@ -61,8 +65,9 @@ class GroupedVideoDataset(Dataset):
                 radon_values.append(self.get_radon_values_from_sinogram(os.path.join(frames_folder,path),gray))
             radon_values_tensor=torch.stack(radon_values)
             return frames_tensor, radon_values_tensor, label, patient_zone_id
-
-        return frames_tensor, label, patient_zone_id
+        if self.get_frames_chosen:
+            return frames_tensor, label, patient_zone_id, chosen_frames
+        return frames_tensor, label, patient_zone_id 
     
     def get_gaussian_distributed_frames(self, frame_paths):
         frame_paths = sorted(
@@ -70,6 +75,7 @@ class GroupedVideoDataset(Dataset):
             key=lambda x: int(x.split(".")[0].split('_')[-1])
         )
         n = len(frame_paths)
+        chosen = np.arange(0, n)
         if n > self.max_len:
             indices = np.arange(n)
             center  = (n - 1) / 2
@@ -81,6 +87,8 @@ class GroupedVideoDataset(Dataset):
             rng = np.random.default_rng()
             chosen = np.sort(rng.choice(n, self.max_len, replace=False, p=weights))
             frame_paths = [frame_paths[i] for i in chosen]  
+        if self.get_frames_chosen:
+            return frame_paths, chosen
         return frame_paths
 
     def get_radon_values_from_sinogram(self, path, gray):
@@ -282,7 +290,9 @@ def collate_videos(batch):
     radon = False
     if len(batch[0]) == 4:
         radon = True
-        videos, radon_values, labels, ids = zip(*batch)  # lists/tuples
+        print("change here")
+        videos, labels, ids, chosen_frames = zip(*batch)
+        # videos, radon_values, labels, ids = zip(*batch)  # lists/tuples
     else:
         videos, labels, ids = zip(*batch)  # lists/tuples
 
@@ -298,8 +308,9 @@ def collate_videos(batch):
     labels = torch.tensor(labels, dtype=torch.long)
 
     if radon:
-        radon_values_padded =  pad_sequence(radon_values, batch_first=True)
-        return videos_padded, lengths, labels, attn_mask, list(ids), radon_values_padded
+        # radon_values_padded =  pad_sequence(radon_values, batch_first=True)
+        # return videos_padded, lengths, labels, attn_mask, list(ids), radon_values_padded
+        return videos_padded, lengths, labels, attn_mask, list(ids), chosen_frames
     return videos_padded, lengths, labels, attn_mask, list(ids)
 
 def normalize(arr, mean, std):

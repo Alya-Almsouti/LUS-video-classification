@@ -145,10 +145,38 @@ class HicoTransfromer(nn.Module):
         for p in self.image_encoder.parameters():
             p.requires_grad = True
     
-    def forward(self, x, attn_mask, return_embeddings=False):
+    def forward(self, x, attn_mask, return_embeddings=False, frame_number = None):
         """
             x: input of dimension(batch_size, num_frames, channels, height, width)
         """
+        if frame_number is not None:
+            B, T, C, H, W = x.size()
+            if not (0 <= frame_number < T):
+                raise IndexError(f"frame_number {frame_number} out of range [0, {T-1}]")
+
+            x1 = x[:, frame_number, ...].contiguous().clone().detach().requires_grad_(True)
+
+            feats = self.image_encoder(x1)
+            if self.backbone in ('resnet50_projected', 'usfm_projected'):
+                feats = self.proj(feats)
+            if self.freeze_image_encoder in (2, 3):
+                feats = self.linear_probe_layer(feats)
+
+            # Scalar target: L2 norm of features (class-agnostic but effective for "where the model looks")
+            target = (feats.float().pow(2).mean(dim=1)).sum()
+            grads = torch.autograd.grad(target, x1, retain_graph=False, create_graph=False)[0]  # (B, C, H, W)
+
+            sal = grads.abs().amax(dim=1, keepdim=True)  # (B, 1, H, W)
+            smin = sal.view(B, -1).min(dim=1, keepdim=True)[0].view(B, 1, 1, 1)
+            smax = sal.view(B, -1).max(dim=1, keepdim=True)[0].view(B, 1, 1, 1)
+            sal = (sal - smin) / (smax - smin + 1e-8)
+
+            return {
+                "frame_embeddings": feats.unsqueeze(1),              # (B, 1, D)
+                "saliency_map": sal,                                  # (B, 1, H, W)
+                "saliency_frame_index": frame_number
+            }, None
+
 
         batch_size = x.size(0)
         num_frames = x.size(1)
@@ -182,7 +210,7 @@ class HicoTransfromer(nn.Module):
                 "frame_embeddings":frame_embeddings,
                 "frame_embeddings_with_positional_encoding":z_before_cls, 
                 "video_embedding":vid_emb
-            }
+            }, logits
         return logits
 
 

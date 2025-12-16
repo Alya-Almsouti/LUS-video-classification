@@ -14,9 +14,10 @@ from dataset import GroupedVideoDataset, collate_videos
 from models.model_vit import HicoTransfromer
 from models.model_vit_radon import HicoTransfromerRadon
 from models.model import Hico1DCNN
-
+from matplotlib.lines import Line2D
+from matplotlib import cm
 # ====== CONFIG / PATHS ======
-EXP_DIR = "/l/users/alya.almsouti/checkpoints/2_fold_transformer_hico_unfrozen_adamw_20251103_143131" 
+EXP_DIR = "/l/users/alya.almsouti/checkpoints/37.5_fold_transformer_hico_frozen_adamw_20251114_141721" 
 cfg = json.load(open(os.path.join(EXP_DIR, "config.json")))
 device = torch.device(cfg.get("device", "cuda" if torch.cuda.is_available() else "cpu"))
 
@@ -105,7 +106,8 @@ def batch_embed_video_and_frames(model, batch, cfg):
     imgs, labels, attn_mask = batch[0].to(device), batch[2].to(device), batch[3].to(device)
     args = (imgs, attn_mask) if not cfg["add_radon"] else (imgs, batch[-1].to(device), attn_mask)
 
-    emb = model(*args, return_embeddings=True)
+    emb, logits = model(*args, return_embeddings=True)
+    vpreds = logits.argmax(dim=1)
 
     # Shapes from the model:
     # V   : (B, Dv)
@@ -131,28 +133,36 @@ def batch_embed_video_and_frames(model, batch, cfg):
     yV_all   = labels.detach().cpu().numpy()                 # (B,)
     F_all    = F.detach().cpu().numpy()                      # (B, T, Df)
     Fpos_all = Fpos.detach().cpu().numpy()                   # (B, T, Df)
-
+    VPreds_all = vpreds.detach().cpu().tolist()
     # Repeat labels across time so you can save alongside frames as (B, T)
     T_len  = F_all.shape[1]
     yF_all = np.repeat(yV_all[:, None], T_len, axis=1)       # (B, T)
 
-    return V_all, yV_all, F_all, yF_all, Fpos_all
+    return V_all, yV_all, F_all, yF_all, Fpos_all, VPreds_all
 
 def embed_split(loader, model, cfg):
-    V_list, yV_list, F_list, yF_list, Fpos_list = [], [], [], [], []
+    model.eval()
+    V_list, yV_list, F_list, yF_list, Fpos_list, VPreds_list = [], [], [], [], [], []
 
     for batch in tqdm(loader):
-        V_b, yV_b, F_b, yF_b, Fpos_b = batch_embed_video_and_frames(model, batch, cfg)
+        V_b, yV_b, F_b, yF_b, Fpos_b, VPreds_b = batch_embed_video_and_frames(model, batch, cfg)
 
-        if len(V_b):     V_list.append(V_b);       yV_list.append(yV_b)
-        if len(F_b):     F_list.append(F_b);       yF_list.append(yF_b)
-        if len(Fpos_b):  Fpos_list.append(Fpos_b)
+        if len(V_b):     V_list.extend(V_b);       yV_list.extend(yV_b)
+        if len(F_b):     F_list.extend(F_b);       yF_list.extend(yF_b)
+        if len(Fpos_b):  Fpos_list.extend(Fpos_b)
+        if len(VPreds_b): VPreds_list.extend(VPreds_b)
 
-    V    = np.concatenate(V_list,    axis=0) if V_list    else np.empty((0,))
-    yV   = np.concatenate(yV_list,   axis=0) if yV_list   else np.empty((0,), dtype=np.int64)
-    F    = np.concatenate(F_list,    axis=0) if F_list    else np.empty((0,))
-    yF   = np.concatenate(yF_list,   axis=0) if yF_list   else np.empty((0,), dtype=np.int64)
-    Fpos = np.concatenate(Fpos_list, axis=0) if Fpos_list else np.empty((0,))
+    # V    = np.concatenate(V_list,    axis=0) if V_list    else np.empty((0,))
+    # yV   = np.concatenate(yV_list,   axis=0) if yV_list   else np.empty((0,), dtype=np.int64)
+    # F    = np.concatenate(F_list,    axis=0) if F_list    else np.empty((0,))
+    # yF   = np.concatenate(yF_list,   axis=0) if yF_list   else np.empty((0,), dtype=np.int64)
+    # Fpos = np.concatenate(Fpos_list, axis=0) if Fpos_list else np.empty((0,))
+    V = np.array(V_list)
+    yV = np.array(yV_list)
+    F = np.array(F_list)
+    yF = np.array(yF_list)
+    Fpos = np.array(Fpos_list)
+    VPreds = np.array(VPreds_list)
 
     # Final shapes you’ll get now:
     # V   : (N_videos, Dv)
@@ -160,7 +170,7 @@ def embed_split(loader, model, cfg):
     # F   : (N_videos, T, Df)
     # yF  : (N_videos, T)
     # Fpos: (N_videos, T, Df)
-    return V, yV, F, yF, Fpos
+    return V, yV, F, yF, Fpos, VPreds
 
 
 def tsne_videos_and_plot(V, y, out_png, title, max_points=20000):
@@ -177,6 +187,90 @@ def tsne_videos_and_plot(V, y, out_png, title, max_points=20000):
         plt.scatter(Z[m,0], Z[m,1], s=10, alpha=0.85, label=str(int(c)))
     plt.title(title); plt.legend(markerscale=2, fontsize=8)
     plt.tight_layout(); plt.savefig(out_png, dpi=200); plt.close()
+
+    from matplotlib import cm
+
+def tsne_videos_and_plot_with_preds(V, y, preds, out_png, title, max_points=20000, perplexity_value=None):
+    if len(V) == 0:
+        print(f"[warn] No video embeddings for {title}; skip plot."); return
+
+    if len(V) > max_points:
+        idx = np.random.RandomState(42).choice(len(V), size=max_points, replace=False)
+        V, y, preds = V[idx], y[idx], preds[idx]
+
+    # --- t-SNE projection ---
+    if not perplexity_value:
+        perplexity_value = min(30, max(5, len(V)//50))
+    Z = TSNE(
+        n_components=2, init="pca",
+        perplexity=perplexity_value, random_state=42
+    ).fit_transform(V)
+
+    np.savez(out_png.replace(".png", "_coords.npz"), Z=Z, y=y, preds=preds)
+
+    # --- masks ---
+    correct = preds == y
+    wrong   = ~correct
+
+    # --- high-contrast colors ---
+    bright_colors = [
+        "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd",
+        "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"
+    ]
+    classes = np.unique(y)
+    cmap = {c: bright_colors[i % len(bright_colors)] for i, c in enumerate(classes)}
+
+    plt.figure(figsize=(7, 7))
+
+    # --- correct samples (light tint) ---
+    for c in classes:
+        m = (y == c) & correct
+        if np.any(m):
+            plt.scatter(
+                Z[m, 0], Z[m, 1],
+                s=10, alpha=0.25,
+                color=cmap[c]
+            )
+
+    # --- misclassified samples (solid color + black edge) ---
+    for c in classes:
+        m = (y == c) & wrong
+        if np.any(m):
+            plt.scatter(
+                Z[m, 0], Z[m, 1],
+                s=25, alpha=0.9,
+                color=cmap[c], edgecolors="black", linewidths=0.6, marker="o"
+            )
+
+    # --- legends ---
+    # 1) marker-style legend (bottom-left)
+    style_legend = [
+        Line2D([0], [0], marker='o', color='w', markerfacecolor='gray', alpha=0.25, label='Correct (light)'),
+        Line2D([0], [0], marker='o', color='black', markerfacecolor='gray', alpha=0.9,
+               markeredgecolor='black', label='Misclassified (dark w/ edge)')
+    ]
+    leg1 = plt.legend(handles=style_legend, fontsize=8, loc="lower left", frameon=True)
+
+    # 2) class-color legend (top-right)
+    class_legend = [
+        Line2D([0], [0], marker='o', color='w', markerfacecolor=cmap[c], label=f"Class {int(c)}")
+        for c in classes
+    ]
+    leg2 = plt.legend(handles=class_legend, title="True Classes", fontsize=8,
+                      loc="upper right", frameon=True)
+
+    # explicitly add both legends to the axes
+    ax = plt.gca()
+    ax.add_artist(leg1)
+    ax.add_artist(leg2)
+
+    plt.title(title)
+    plt.tight_layout()
+    splits = out_png.split('.')
+    out_png='.'.join([splits[0]+'_'+perplexity_value, splits[1]])
+    plt.savefig(out_png, dpi=200)
+    plt.close()
+
 
 def make_loaders_for_fold(fold, cfg):
     import pandas as pd
@@ -198,8 +292,8 @@ def main():
     fold_dirs = sorted([d for d in os.listdir(EXP_DIR) if re.match(r"^fold_\d+$", d)], key=lambda x: int(x.split("_")[1]))
     for d in fold_dirs:
         fold = int(d.split("_")[1])
-        fold_path, ckpt_path = os.path.join(EXP_DIR, d), os.path.join(EXP_DIR, d, "epoch_1.pt")
-        out_dir = f"{fold_path}/tsne_epoch_1"
+        fold_path, ckpt_path = os.path.join(EXP_DIR, d), os.path.join(EXP_DIR, d, "best.pt")
+        out_dir = f"{fold_path}/tsne_best"
         os.makedirs(out_dir, exist_ok=True)
         if not os.path.exists(ckpt_path):
             print(f"[skip] {d}: best.pt not found"); continue
@@ -210,23 +304,35 @@ def main():
         model.load_state_dict(state["model_state"], strict=False)
         train_loader, val_loader = make_loaders_for_fold(fold, cfg)
 
-        # ---- TRAIN ----
-        print(f"[fold {fold}] embeddings (train)...")
-        V_tr, yV_tr, F_tr, yF_tr, Fz_tr = embed_split(train_loader, model, cfg)
-        np.savez(os.path.join(out_dir, "embeddings_train_video.npz"), X=V_tr, y=yV_tr)
-        np.savez(os.path.join(out_dir, "embeddings_train_frames.npz"), X=F_tr, y=yF_tr)
-        np.savez(os.path.join(out_dir, "embeddings_train_frames_with_positional_encoding.npz"), X=Fz_tr, y=yF_tr)
-        tsne_videos_and_plot(V_tr, yV_tr, os.path.join(out_dir, "tsne_train_videos.png"), f"t-SNE Train Videos (fold {fold})")
-        print(f"  train: videos {V_tr.shape}, frames {F_tr.shape}")
 
         # ---- VAL ----
         print(f"[fold {fold}] embeddings (val)...")
-        V_va, yV_va, F_va, yF_va, Fz_va = embed_split(val_loader, model, cfg)
-        np.savez(os.path.join(out_dir, "embeddings_val_video.npz"), X=V_va, y=yV_va)
-        np.savez(os.path.join(out_dir, "embeddings_val_frames.npz"), X=F_va, y=yF_va)
-        np.savez(os.path.join(out_dir, "embeddings_val_frames_with_positional_encoding.npz"), X=Fz_va, y=yF_va)
-        tsne_videos_and_plot(V_va, yV_va, os.path.join(out_dir, "tsne_val_videos.png"), f"t-SNE Val Videos (fold {fold})")
-        print(f"  val:   videos {V_va.shape}, frames {F_va.shape}")
+        if os.path.exists(os.path.join(out_dir, "embeddings_val_video.npz")):
+            data = np.load(os.path.join(out_dir, "embeddings_val_video.npz"))
+            V_va, yV_va,V_preds_va = data["X"], data["y"], data["preds"]
+            tsne_videos_and_plot_with_preds(V_va, yV_va,V_preds_va, os.path.join(out_dir, "tsne_val_videos.png"), f"t-SNE Val Videos (fold {fold})", perplexity_value=40)
+        else:
+            V_va, yV_va, F_va, yF_va, Fz_va, V_preds_va = embed_split(val_loader, model, cfg)
+            print("len(V_va)", len(V_va))
+            np.savez(os.path.join(out_dir, "embeddings_val_video.npz"), X=V_va, y=yV_va, preds=V_preds_va)
+            np.savez(os.path.join(out_dir, "embeddings_val_frames.npz"), X=F_va, y=yF_va)
+            np.savez(os.path.join(out_dir, "embeddings_val_frames_with_positional_encoding.npz"), X=Fz_va, y=yF_va)
+            tsne_videos_and_plot_with_preds(V_va, yV_va,V_preds_va, os.path.join(out_dir, "tsne_val_videos.png"), f"t-SNE Val Videos (fold {fold})")
+            print(f"  val:   videos {V_va.shape}, frames {F_va.shape}")
+
+        # ---- TRAIN ----
+        print(f"[fold {fold}] embeddings (train)...")
+        if os.path.exists(os.path.join(out_dir, "embeddings_train_video.npz")):
+            data = np.load(os.path.join(out_dir, "embeddings_train_video.npz"))
+            V_tr, yV_tr,V_preds_tr = data["X"], data["y"], data["preds"]
+            tsne_videos_and_plot_with_preds(V_tr, yV_tr,V_preds_tr, os.path.join(out_dir, "tsne_train_videos.png"), f"t-SNE Train Videos (fold {fold})", perplexity_value = 40)
+        else:
+            V_tr, yV_tr, F_tr, yF_tr, Fz_tr, V_preds_tr = embed_split(train_loader, model, cfg)
+            np.savez(os.path.join(out_dir, "embeddings_train_video.npz"), X=V_tr, y=yV_tr, preds=V_preds_va)
+            np.savez(os.path.join(out_dir, "embeddings_train_frames.npz"), X=F_tr, y=yF_tr)
+            np.savez(os.path.join(out_dir, "embeddings_train_frames_with_positional_encoding.npz"), X=Fz_tr, y=yF_tr)
+            tsne_videos_and_plot_with_preds(V_tr, yV_tr,V_preds_tr, os.path.join(out_dir, "tsne_train_videos.png"), f"t-SNE Train Videos (fold {fold})")
+            print(f"  train: videos {V_tr.shape}, frames {F_tr.shape}")
 
         print(f"[fold {fold}] done")
 
