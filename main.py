@@ -39,7 +39,9 @@ from dotenv import load_dotenv
 load_dotenv()
 HPC = os.getenv("HPC")
 print("HPXL", type(HPC), HPC)
-state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+print('CHANGE STATE DICT PATH TO BE FOR HICO INSTEAD OF RESNET')
+state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/resnet50/best_ckpt.pth"
 save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
 dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 if HPC == "True":
@@ -52,7 +54,7 @@ CFG: Dict[str, Any] = {
     "project": "ultrasound-videos", 
     "model": "transformer",
     "use_separate_transformer": False,
-    "backbone":"hico",
+    "backbone":"resnet50",
     "add_radon":0,
 
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_160848",
@@ -70,7 +72,7 @@ CFG: Dict[str, Any] = {
     # training
     "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
-    "batch_size": 2,
+    "batch_size": 32,
     "equal_batches": False,
     "target_per_epoch": 100,  
     "num_workers": 2,
@@ -78,7 +80,7 @@ CFG: Dict[str, Any] = {
     "backbone_learning_rate": 5e-6,
     "weight_decay": 0.01,
     # "warmup_ratio": 0.1,     # 10% steps for warmup
-    "freeze_backbone": 3, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing, 3 linear probing then full finetuning
+    "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing, 3 linear probing then full finetuning
     "probing_epochs":5,
     "average_and_concat" : True, 
     "seed": 42,
@@ -195,7 +197,7 @@ def count_trainable_params(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
 def _metrics_from_preds(all_labels, all_preds):
-    cm = confusion_matrix(all_labels, all_preds)
+    cm = confusion_matrix(all_labels, all_preds, labels=list(range(CFG["num_classes"])))
     # normalize by row (true class)
     cm_norm = cm.astype(np.float32) / np.maximum(cm.sum(axis=1, keepdims=True), 1)
     return {
@@ -386,7 +388,7 @@ def save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metric
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"{cfg['n_splits']}_fold_{cfg['model']}_{cfg['backbone']}_{'frozen' if cfg['freeze_backbone'] else 'unfrozen'}_{cfg['optimizer']}_{timestamp}"
+    run_name = f"{cfg['n_splits']}_fold_{cfg['model']}_{cfg['backbone']}_{'frozen' if cfg['freeze_backbone'] else 'unfrozen'}_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split('/')[-1]
@@ -465,7 +467,7 @@ def main():
     for fold in range(start_fold, cfg["n_splits"]):
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
-        
+    
         train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],cfg['add_radon'], transform=train_transforms)
         val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],cfg['add_radon'], transform=val_transforms)
         print('Train and Val set sizes', len(train_set), len(val_set))
@@ -551,14 +553,20 @@ def main():
         # loss / optimizer
         if not cfg['equal_batches']:
             labels = train_set.labels
-            class_weights_np = compute_class_weight(
+            present_classes = np.unique(labels)
+
+            cw_present = compute_class_weight(
                 class_weight="balanced",
-                classes=np.unique(labels),
+                classes=present_classes,
                 y=np.array(labels),
             )
-            # cfg["class_weights"] = class_weights_np.tolist() 
-            class_weights = class_weights_np.tolist() 
-            class_weights_tensor = torch.tensor(class_weights_np.tolist() , dtype=torch.float32, device=device)
+
+            # expand to full length = num_classes; set 0 for absent classes
+            full_weights = np.zeros(cfg["num_classes"], dtype=np.float32)
+            full_weights[present_classes] = cw_present.astype(np.float32)
+
+            class_weights = full_weights.tolist()
+            class_weights_tensor = torch.tensor(full_weights, dtype=torch.float32, device=device)
             criterion = nn.CrossEntropyLoss(weight=class_weights_tensor)
             print(f"Computed class weights: {class_weights}")
         else:
