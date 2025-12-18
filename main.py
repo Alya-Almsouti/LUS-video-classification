@@ -57,8 +57,8 @@ CFG: Dict[str, Any] = {
     "backbone":"hico",
     "add_radon":0,
 
-    # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_160848",
-    # "resume_run_id":"1n4exk6s",
+    "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_20251218_072156",
+    "resume_run_id":"1n4exk6s",
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
@@ -504,7 +504,7 @@ def main():
             [
                 T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
                 T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
-                T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.3, 1.0))], p=0.8),
+                T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.7, 1.0))], p=0.8),
                 T.RandomHorizontalFlip(0.5),
                 T.RandomApply([T.RandomRotation(degrees=10)], p=0.8),
                 T.ToTensor(),
