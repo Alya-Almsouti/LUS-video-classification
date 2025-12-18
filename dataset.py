@@ -18,7 +18,7 @@ from timm.data.transforms import str_to_pil_interp
 from torch.utils.data import DataLoader
 import math
 class GroupedVideoDataset(Dataset):
-    def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,radon_type=0,transform=None, get_frames_chosen = True):
+    def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,radon_type=0,transform=None, get_frames_chosen = False):
         self.patient_vid_ids_with_labels = []
         for row in labels_df.itertuples(index=False):
             if row.Patient_Zone_ID.split("_")[0] in patinets_list:
@@ -290,9 +290,9 @@ def collate_videos(batch):
     radon = False
     if len(batch[0]) == 4:
         radon = True
-        print("change here")
-        videos, labels, ids, chosen_frames = zip(*batch)
-        # videos, radon_values, labels, ids = zip(*batch)  # lists/tuples
+        # print("change here when wanting to use radon")
+        # videos, labels, ids, chosen_frames = zip(*batch)
+        videos, radon_values, labels, ids = zip(*batch)  # lists/tuples
     else:
         videos, labels, ids = zip(*batch)  # lists/tuples
 
@@ -308,9 +308,10 @@ def collate_videos(batch):
     labels = torch.tensor(labels, dtype=torch.long)
 
     if radon:
-        # radon_values_padded =  pad_sequence(radon_values, batch_first=True)
-        # return videos_padded, lengths, labels, attn_mask, list(ids), radon_values_padded
-        return videos_padded, lengths, labels, attn_mask, list(ids), chosen_frames
+        radon_values_padded =  pad_sequence(radon_values, batch_first=True)
+        return videos_padded, lengths, labels, attn_mask, list(ids), radon_values_padded
+        # Change the commented to when you anted to return the chosen frames
+        # return videos_padded, lengths, labels, attn_mask, list(ids), chosen_frames
     return videos_padded, lengths, labels, attn_mask, list(ids)
 
 def normalize(arr, mean, std):

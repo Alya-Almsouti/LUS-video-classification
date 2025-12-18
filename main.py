@@ -28,7 +28,7 @@ from dataset import GroupedVideoDataset, collate_videos,FixedMixStratifiedBatchS
 from models.model_vit import HicoTransfromer 
 from models.model import Hico1DCNN
 from models.model_vit_radon import HicoTransfromerRadon
-
+import torch.nn.functional as F
 
 # =========================
 # Config
@@ -39,9 +39,9 @@ from dotenv import load_dotenv
 load_dotenv()
 HPC = os.getenv("HPC")
 print("HPXL", type(HPC), HPC)
-# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
-print('CHANGE STATE DICT PATH TO BE FOR HICO INSTEAD OF RESNET')
-state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/resnet50/best_ckpt.pth"
+state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+# print('CHANGE STATE DICT PATH TO BE FOR HICO INSTEAD OF RESNET')
+# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/resnet50/best_ckpt.pth"
 save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
 dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 if HPC == "True":
@@ -54,7 +54,7 @@ CFG: Dict[str, Any] = {
     "project": "ultrasound-videos", 
     "model": "transformer",
     "use_separate_transformer": False,
-    "backbone":"resnet50",
+    "backbone":"hico",
     "add_radon":0,
 
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_adamw_20251110_160848",
@@ -62,39 +62,40 @@ CFG: Dict[str, Any] = {
     # data
     # "dataset_name": "ClassLabel_Less_New",
     # "dataset_root": "/l/users/alya.almsouti/Ultrasound/ClassLabels_Less_New",
+    "hierarchical" : True, 
     "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":5,
-    "max_len" : 150,
+    "num_classes":4,
+    "max_len" : 50,
     "extreme_aug" : False,
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
-    "batch_size": 32,
-    "equal_batches": False,
+    "batch_size": 8,
+    "equal_batches": True,
     "target_per_epoch": 100,  
     "num_workers": 2,
-    "learning_rate": 1e-4,
+    "learning_rate": 1e-5,
     "backbone_learning_rate": 5e-6,
-    "weight_decay": 0.01,
+    "weight_decay": 0.005,
     # "warmup_ratio": 0.1,     # 10% steps for warmup
-    "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing, 3 linear probing then full finetuning
-    "probing_epochs":5,
-    "average_and_concat" : True, 
+    "freeze_backbone": 3, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing, 3 linear probing then full finetuning, 4 linear probing and partial finetuning
+    "probing_epochs":3,
+    "average_and_concat" : False, 
     "seed": 42,
     "print_every": 50,
     "patience": 10,      
-    "optimizer": "adamw",   # or "sgd"
+    "optimizer": "sgd",   # or "sgd"
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
-
+    "label_smoothing":0.1,
     "embedding_dim": 256,
     "nhead": 1,
     "num_layers": 1,        
     "dim_feedforward": 512,
-    "dropout": 0.5,
+    "dropout": 0.25,
     "p_proj_dropout":0,
     "p_cat_dropout" : 0,
     "add_new_dropout_layer" :0,
@@ -107,7 +108,7 @@ CFG: Dict[str, Any] = {
 
 WANDB_KEYS = [
     "add_new_dropout_layer","add_radon","average_and_concat","backbone","backbone_learning_rate","batch_size","extreme_aug","device", "dim_feedforward","dropout",
-    "embedding_dim","epochs","equal_batches","freeze_backbone","learning_rate","max_len","momentum","model",
+    "embedding_dim","epochs","equal_batches","freeze_backbone","hierarchical","label_smoothing", "learning_rate","max_len","momentum","model",
     "nesterov","nhead","num_classes","num_layers","num_workers","optimizer","p_cat_dropout","p_proj_dropout","probing_epochs","splits_dir",
     "target_per_epoch","use_separate_transformer","weight_decay"
 ]
@@ -216,6 +217,8 @@ def _metrics_from_preds(all_labels, all_preds):
 def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg):
     model.train()
     total_loss = 0.0
+    total_loss_binary = 0.0
+    total_loss_subtype = 0.0
     total_samples = 0
 
     all_preds, all_labels = [], []
@@ -235,25 +238,64 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
 
         if cfg['add_radon']:
             radon_values = batch[-1].to(device, non_blocking=True)
-            logits = model(images,radon_values, attn_mask)
+            out = model(images,radon_values, attn_mask)
         else:
-            logits = model(images, attn_mask)
-        if not torch.isfinite(logits).all():
-            print("Non-finite logits! Investigate attention/masking.")
-            raise SystemExit
-        loss = criterion(logits, labels)
+            out = model(images, attn_mask)
+
+        # if not torch.isfinite(out).all():
+        #     print("Non-finite logits! Investigate attention/masking.")
+        #     raise SystemExit
+        
+        if cfg['hierarchical']:
+            logits_binary, logits_subtype = out  # (B, 2), (B, 3)
+            # binary target: 0 = healthy, 1 = unhealthy
+            is_unhealthy = (labels != 0).long()
+            loss_binary = F.cross_entropy(logits_binary, is_unhealthy)
+
+            # subtype loss only on unhealthy samples
+            mask_unhealthy = is_unhealthy == 1
+            if mask_unhealthy.any():
+                subtype_labels = labels[mask_unhealthy] - 1  # 1,2,3 -> 0,1,2
+                loss_subtype = F.cross_entropy(
+                    logits_subtype[mask_unhealthy], subtype_labels
+                )
+            else:
+                loss_subtype = torch.tensor(0.0, device=device)
+
+            alpha = cfg.get("subtype_loss_weight", 1.0)
+            loss = loss_binary + alpha * loss_subtype
+            
+            # build 4-class prediction for metrics
+            with torch.no_grad():
+                pred_binary = logits_binary.argmax(dim=1)   # 0 or 1
+                pred_subtype = logits_subtype.argmax(dim=1) # 0,1,2
+                preds = torch.where(
+                    pred_binary == 0,
+                    torch.zeros_like(pred_binary),  # healthy -> 0
+                    pred_subtype + 1                # unhealthy -> 1,2,3
+                )
+        else:
+            logits = out
+            loss = criterion(logits, labels)
+            preds = logits.argmax(dim=1)
+            loss_binary = torch.tensor(0.0, device=device)
+            loss_subtype = torch.tensor(0.0, device=device)
+
         if not torch.isfinite(loss):
             print("Non-finite loss! Check class weights and logits distribution.")
             raise SystemExit
+        
+        # backwards
         loss.backward()
         # torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
 
-
+         # bookkeeping
         bs = labels.size(0)
         total_loss += loss.item() * bs
+        total_loss_binary += loss_binary.item() * bs
+        total_loss_subtype += loss_subtype.item() * bs
         total_samples += bs
-        preds = logits.argmax(dim=1)
         all_preds.extend(preds.detach().cpu().tolist())
         all_labels.extend(labels.detach().cpu().tolist())
 
@@ -271,9 +313,13 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
     print('[IN TRAIN] labels: ',[all_labels[i] for i in indices])
 
     epoch_loss = total_loss / max(1, total_samples)
+    epoch_loss_binary = total_loss_binary / max(1, total_samples)
+    epoch_loss_subtype = total_loss_subtype / max(1, total_samples)
     m = _metrics_from_preds(all_labels, all_preds)
     return {
         "loss": epoch_loss,
+        "loss_binary": epoch_loss_binary,
+        "loss_subtype": epoch_loss_subtype,
         "balanced_acc": m["balanced_acc"],
         "f1_macro": m["f1_macro"],
         "f1_weighted": m["f1_weighted"],
@@ -285,6 +331,8 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
 def validate_one_epoch(model, loader, criterion, device, cfg):
     model.eval()
     total_loss = 0.0
+    total_loss_binary = 0.0
+    total_loss_subtype = 0.0
     total_samples = 0
 
     all_preds, all_labels = [], []
@@ -297,20 +345,51 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
 
         if cfg['add_radon']:
             radon_values = batch[-1].to(device, non_blocking=True)
-            logits = model(images,radon_values, attn_mask)
+            out = model(images,radon_values, attn_mask)
         else:
-            logits = model(images, attn_mask)
+            out = model(images, attn_mask)
+        if cfg['hierarchical']:
+            logits_binary, logits_subtype = out
+            is_unhealthy = (labels != 0).long()
+            loss_binary = F.cross_entropy(logits_binary, is_unhealthy)
+            # subtype loss only on unhealthy samples
+            mask_unhealthy = is_unhealthy == 1
+            if mask_unhealthy.any():
+                subtype_labels = labels[mask_unhealthy] - 1  # 1,2,3 -> 0,1,2
+                loss_subtype = F.cross_entropy(
+                    logits_subtype[mask_unhealthy], subtype_labels
+                )
+            else:
+                loss_subtype = torch.tensor(0.0, device=device)
+            alpha = cfg.get("subtype_loss_weight", 1.0)
+            loss = loss_binary + alpha * loss_subtype
+            pred_binary = logits_binary.argmax(dim=1)   # 0 or 1
+            pred_subtype = logits_subtype.argmax(dim=1) # 0,1,2
+            preds = torch.where(
+                pred_binary == 0,
+                torch.zeros_like(pred_binary),  # healthy -> class 0
+                pred_subtype + 1                # unhealthy -> classes 1,2,3
+            )
+        else:
+            logits = out
+            loss = criterion(logits, labels)
+            preds = logits.argmax(dim=1)
+            loss_binary = torch.tensor(0.0, device=device)
+            loss_subtype = torch.tensor(0.0, device=device)
+        
 
-        loss = criterion(logits, labels)
         bs = labels.size(0)
         total_loss += loss.item() * bs
+        total_loss_binary += loss_binary.item() * bs
+        total_loss_subtype += loss_subtype.item() * bs
         total_samples += bs
 
-        preds = logits.argmax(dim=1)
         all_preds.extend(preds.detach().cpu().tolist())
         all_labels.extend(labels.detach().cpu().tolist())
 
     epoch_loss = total_loss / max(1, total_samples)
+    epoch_loss_binary = total_loss_binary / max(1, total_samples)
+    epoch_loss_subtype = total_loss_subtype / max(1, total_samples)
     indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
     print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
     print('[IN VAL] predictions: ', [all_preds[i] for i in indices])
@@ -319,6 +398,8 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
     m = _metrics_from_preds(all_labels, all_preds)
     return {
         "loss": epoch_loss,
+        "loss_binary": epoch_loss_binary,
+        "loss_subtype": epoch_loss_subtype,
         "balanced_acc": m["balanced_acc"],
         "f1_macro": m["f1_macro"],
         "f1_weighted": m["f1_weighted"],
@@ -520,7 +601,8 @@ def main():
                 backbone=cfg['backbone'],
                 add_new_dropout_layer=cfg["add_new_dropout_layer"],
                 p_proj=cfg["p_proj_dropout"],
-                p_cat=cfg["p_cat_dropout"]
+                p_cat=cfg["p_cat_dropout"],
+                hierarchical=cfg['hierarchical']
             )
         elif cfg["model"] == 'transformer_with_radon':
             model = HicoTransfromerRadon(
@@ -567,39 +649,53 @@ def main():
 
             class_weights = full_weights.tolist()
             class_weights_tensor = torch.tensor(full_weights, dtype=torch.float32, device=device)
-            criterion = nn.CrossEntropyLoss(weight=class_weights_tensor)
+            criterion = nn.CrossEntropyLoss(weight=class_weights_tensor, label_smoothing = cfg['label_smoothing'])
             print(f"Computed class weights: {class_weights}")
         else:
             criterion = nn.CrossEntropyLoss()
 
         val_criterion = nn.CrossEntropyLoss()
-        trainable_params = filter(lambda p: p.requires_grad, model.parameters())
+        #  optimzer and scheduler
+        bb_params = list(model.image_encoder.parameters())
+        rest_params = [p for n, p in model.named_parameters()
+                       if not n.startswith("image_encoder")]
+        
+        if cfg["freeze_backbone"] == 0:
+            backbone_lr_init = cfg["backbone_learning_rate"]
+        else:
+            # 1,2: frozen entire run; 3,4: probing first then unfreeze later
+            backbone_lr_init = 0.0
     
         opt_name = cfg.get("optimizer", "adamw").lower()
         if opt_name == "sgd":
             optimizer = optim.SGD(
-                trainable_params,
-                lr=cfg["learning_rate"],
+                [
+                    {"params": bb_params,   "lr": backbone_lr_init, "weight_decay": cfg["weight_decay"]},
+                    {"params": rest_params, "lr": cfg["learning_rate"], "weight_decay": cfg["weight_decay"]},
+                ],
                 momentum=cfg.get("momentum", 0.9),
-                weight_decay=cfg["weight_decay"],
                 nesterov=cfg.get("nesterov", True),
             )
+
         elif opt_name == "adamw":
             optimizer = optim.AdamW(
-                trainable_params,
-                lr=cfg["learning_rate"],
-                weight_decay=cfg["weight_decay"],
+                [
+                    {"params": bb_params,   "lr": backbone_lr_init, "weight_decay": cfg["weight_decay"]},
+                    {"params": rest_params, "lr": cfg["learning_rate"], "weight_decay": cfg["weight_decay"]},
+                ]
             )
-        elif opt_name == 'lion':
-            from lion_pytorch import Lion
-            optimizer = Lion(trainable_params, betas=cfg.get("betas", (0.9, 0.99)))
+
         # per-step scheduler: warmup -> cosine
         # total_steps = cfg["epochs"] * max(1, len(train_loader))
         # warmup_steps = max(1, int(cfg["warmup_ratio"] * total_steps))
         # main_steps = max(1, total_steps - warmup_steps)
-        total_steps = cfg["epochs"] * max(1, len(train_loader))
+        # total_steps = cfg["epochs"] * max(1, len(train_loader))
         # warmup = LinearLR(optimizer, start_factor=1e-3, end_factor=1.0, total_iters=warmup_steps)
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max= cfg["epochs"], eta_min=cfg["learning_rate"] * 0.1)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer,
+            T_max=cfg["epochs"],
+            eta_min=cfg["learning_rate"] * 0.1,
+)
         # scheduler = SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[warmup_steps])
 
 
@@ -690,18 +786,9 @@ def main():
             # if best_path and cfg["use_wandb"]:
             #     wandb.save(best_path)
 
-            if cfg['freeze_backbone'] == 3 and epoch == cfg['probing_epochs']:
-                model.enable_full_finetuning()
-                trainable_params = filter(lambda p: p.requires_grad, model.parameters())
-                bb_params = list(model.image_encoder.parameters())
-                rest_params = [p for n,p in model.named_parameters()
-                   if p.requires_grad and not n.startswith("image_encoder")]
-                lr_prev = optimizer.param_groups[0]["lr"]
-                if opt_name == "adamw":
-                    optimizer = optim.AdamW([
-                        {"params": bb_params,   "lr": cfg["backbone_learning_rate"], "weight_decay": cfg["weight_decay"]},
-                        {"params": rest_params, "lr": lr_prev, "weight_decay": cfg["weight_decay"]},
-                    ])
+            if cfg['freeze_backbone'] in [3, 4] and epoch == cfg['probing_epochs']:
+                model.enable_full_finetuning(partial_unfreeze = (cfg['freeze_backbone'] == 4))
+                optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
             
             # early stopping
             if epochs_no_improve >= cfg["patience"]:
