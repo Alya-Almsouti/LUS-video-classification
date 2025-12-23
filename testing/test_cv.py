@@ -23,7 +23,7 @@ from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
 
 # --- your modules ---
-from dataset import GroupedVideoDataset, collate_videos
+from datasets.dataset import GroupedVideoDataset, collate_videos
 from models.model_vit import HicoTransfromer
 from models.model import Hico1DCNN
 from models.model_vit_radon import HicoTransfromerRadon
