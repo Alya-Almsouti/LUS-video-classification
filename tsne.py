@@ -17,7 +17,7 @@ from models.model import Hico1DCNN
 from matplotlib.lines import Line2D
 from matplotlib import cm
 # ====== CONFIG / PATHS ======
-EXP_DIR = "/home/alyaalmsouti/VideoWise/checkpoints/46.5_fold_transformer_hico_frozen_20251217_121640" 
+EXP_DIR = "/l/users/alya.almsouti/checkpoints/5_fold_transformer_resnet18_unfrozen_20251217_110341" 
 cfg = json.load(open(os.path.join(EXP_DIR, "config.json")))
 device = torch.device(cfg.get("device", "cuda" if torch.cuda.is_available() else "cpu"))
 
