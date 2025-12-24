@@ -99,7 +99,7 @@ WANDB_KEYS = [
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
-
+dice_loss_fn = smp.losses.DiceLoss(mode="binary")
 def binary_dice_loss_skip_empty(seg_logits, seg_target, smooth=1.0):
     """
     Binary Dice loss computed only on frames whose GT mask has any positive pixel.
@@ -130,9 +130,9 @@ def binary_dice_loss_skip_empty(seg_logits, seg_target, smooth=1.0):
 
     pred_sel = pred_flat[has_foreground]          # (N_sel,1,H,W)
     tgt_sel = tgt_flat[has_foreground].float()    # (N_sel,1,H,W)
-    tgt_sel.to(device)
+    tgt_sel = tgt_sel.to(device)
+
     # SMP Dice loss (expects logits)
-    dice_loss_fn = smp.losses.DiceLoss(mode="binary")
     seg_loss = dice_loss_fn(pred_sel, tgt_sel)
 
     return seg_loss, n_selected
