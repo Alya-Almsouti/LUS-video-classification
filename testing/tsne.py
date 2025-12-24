@@ -10,7 +10,7 @@ from sklearn.manifold import TSNE
 import matplotlib.pyplot as plt
 from tqdm import tqdm
 # --- your modules ---
-from dataset import GroupedVideoDataset, collate_videos
+from datasets.dataset import GroupedVideoDataset, collate_videos
 from models.model_vit import HicoTransfromer
 from models.model_vit_radon import HicoTransfromerRadon
 from models.model import Hico1DCNN
