@@ -26,6 +26,7 @@ from video_datasets.dataset import GroupedVideoDataset, collate_videos,FixedMixS
 from models.multitask_model import YNetVideoModel
 import torch.nn.functional as F
 from utils import _metrics_from_preds
+import segmentation_models_pytorch as smp
 # =========================
 # Config
 # =========================
