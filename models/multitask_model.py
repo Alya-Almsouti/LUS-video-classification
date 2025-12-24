@@ -6,7 +6,7 @@ import segmentation_models_pytorch as smp
 class YNetVideoModel(nn.Module):
     def __init__(self, feat_dim=256, num_seg_classes=1, num_classes=4,
                  encoder_name="resnet18", encoder_weights="imagenet",
-                 nhead=8, num_transformer_layers=2, dim_feedforward=512, in_ch=3, average_and_concat=False):
+                 nhead=8, num_transformer_layers=2, dim_feedforward=512, in_ch=3, average_and_concat=False, freeze_backbone=0):
         super().__init__()
         self.average_and_concat = average_and_concat
         # pretrained SMP Unet
@@ -38,9 +38,10 @@ class YNetVideoModel(nn.Module):
             self.classifier = nn.Linear(feat_dim * 2, num_classes)
         else:
             self.classifier = nn.Linear(feat_dim, num_classes)
-            
-        for p in self.seg_model.parameters():
-                p.requires_grad = False
+        
+        if freeze_backbone != 0:
+            for p in self.seg_model.parameters():
+                    p.requires_grad = False
 
     def forward(self, videos, padding_mask):
         """

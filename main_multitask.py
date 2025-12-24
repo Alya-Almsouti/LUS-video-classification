@@ -25,7 +25,7 @@ from utils import *
 from video_datasets.dataset import GroupedVideoDataset, collate_videos,FixedMixStratifiedBatchSampler
 from models.multitask_model import YNetVideoModel
 import torch.nn.functional as F
-
+from utils import _metrics_from_preds
 # =========================
 # Config
 # =========================
@@ -58,11 +58,11 @@ CFG: Dict[str, Any] = {
     "n_splits" : 5,
     "img_size": 224,
     "num_classes":4,
-    "max_len" : 1,
+    "max_len" : 75,
     # training
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
-    "batch_size": 1,
+    "batch_size": 2,
     "equal_batches": False,
     "target_per_epoch": 100,  
     "num_workers": 2,
@@ -169,7 +169,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         cls_loss = criterion(logits, labels)
         seg_loss, n_selected = binary_dice_loss_skip_empty(seg_logits, seg_masks)
 
-        loss = cls_loss + seg_loss_weight * seg_loss
+        loss = cls_loss + cfg['seg_loss_weight'] * seg_loss
 
 
         if not torch.isfinite(loss):
@@ -184,6 +184,8 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
          # bookkeeping
         bs = labels.size(0)
         total_loss += loss.item() * bs
+        total_loss_classification += cls_loss.item() * bs
+        total_loss_segmentation += seg_loss.item() * n_selected
         total_samples += bs
         total_samples_seg += n_selected
 
@@ -209,7 +211,8 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
     epoch_loss = total_loss / max(1, total_samples)
     epoch_loss_cls = total_loss_classification / max(1, total_samples)
     epoch_loss_seg = total_loss_segmentation / max(1, total_samples_seg)
-    m = _metrics_from_preds(all_labels, all_preds)
+    m = _metrics_from_preds(all_labels, all_preds, cfg)
+
     return {
         "loss": epoch_loss,
         "loss_seg": epoch_loss_seg,
@@ -225,9 +228,10 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
 def validate_one_epoch(model, loader, criterion, device, cfg):
     model.eval()
     total_loss = 0.0
-    total_loss_binary = 0.0
-    total_loss_subtype = 0.0
+    total_loss_classification = 0.0
+    total_loss_segmentation = 0.0
     total_samples = 0
+    total_samples_seg = 0
 
     all_preds, all_labels = [], []
 
@@ -236,71 +240,45 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
         images = batch[0].to(device, non_blocking=True)
         labels = batch[2].to(device, non_blocking=True)
         attn_mask = batch[3].to(device, non_blocking=True)
+        seg_masks = batch[5]
+    
+        seg_logits, logits = model(images, attn_mask)   # seg_logits: (B,T,1,H,W)  ; logits: (B, num_classes)
+        cls_loss = criterion(logits, labels)
+        seg_loss, n_selected = binary_dice_loss_skip_empty(seg_logits, seg_masks)
 
-        if cfg['add_radon']:
-            radon_values = batch[-1].to(device, non_blocking=True)
-            out = model(images,radon_values, attn_mask)
-        else:
-            out = model(images, attn_mask)
-        if cfg['hierarchical']:
-            logits_binary, logits_subtype = out
-            is_unhealthy = (labels != 0).long()
-            loss_binary = F.cross_entropy(logits_binary, is_unhealthy)
-            # subtype loss only on unhealthy samples
-            mask_unhealthy = is_unhealthy == 1
-            if mask_unhealthy.any():
-                subtype_labels = labels[mask_unhealthy] - 1  # 1,2,3 -> 0,1,2
-                loss_subtype = F.cross_entropy(
-                    logits_subtype[mask_unhealthy], subtype_labels
-                )
-            else:
-                loss_subtype = torch.tensor(0.0, device=device)
-            alpha = cfg.get("subtype_loss_weight", 1.0)
-            loss = loss_binary + alpha * loss_subtype
-            pred_binary = logits_binary.argmax(dim=1)   # 0 or 1
-            pred_subtype = logits_subtype.argmax(dim=1) # 0,1,2
-            preds = torch.where(
-                pred_binary == 0,
-                torch.zeros_like(pred_binary),  # healthy -> class 0
-                pred_subtype + 1                # unhealthy -> classes 1,2,3
-            )
-        else:
-            logits = out
-            loss = criterion(logits, labels)
-            preds = logits.argmax(dim=1)
-            loss_binary = torch.tensor(0.0, device=device)
-            loss_subtype = torch.tensor(0.0, device=device)
-        
+        loss = cls_loss + cfg['seg_loss_weight'] * seg_loss        
 
         bs = labels.size(0)
         total_loss += loss.item() * bs
-        total_loss_binary += loss_binary.item() * bs
-        total_loss_subtype += loss_subtype.item() * bs
+        total_loss_classification += cls_loss.item() * bs
+        total_loss_segmentation += seg_loss.item() * n_selected
         total_samples += bs
+        total_samples_seg += n_selected
 
+        preds = logits.argmax(dim=1)
         all_preds.extend(preds.detach().cpu().tolist())
         all_labels.extend(labels.detach().cpu().tolist())
 
     epoch_loss = total_loss / max(1, total_samples)
-    epoch_loss_binary = total_loss_binary / max(1, total_samples)
-    epoch_loss_subtype = total_loss_subtype / max(1, total_samples)
+    epoch_loss_cls = total_loss_classification / max(1, total_samples)
+    epoch_loss_seg = total_loss_segmentation / max(1, total_samples_seg)
+
     indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
     print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
     print('[IN VAL] predictions: ', [all_preds[i] for i in indices])
     print('[IN VAL] labels: ', [all_labels[i] for i in indices])
 
-    m = _metrics_from_preds(all_labels, all_preds)
+    m = _metrics_from_preds(all_labels, all_preds, cfg)
     return {
         "loss": epoch_loss,
-        "loss_binary": epoch_loss_binary,
-        "loss_subtype": epoch_loss_subtype,
+        "loss_seg": epoch_loss_seg,
+        "loss_cls": epoch_loss_cls,
         "balanced_acc": m["balanced_acc"],
         "f1_macro": m["f1_macro"],
         "f1_weighted": m["f1_weighted"],
         "confusion_matrix": m["confusion_matrix"],
         "confusion_matrix_norm" : m["confusion_matrix_norm"]
     }
-
 
 # =========================
 # Main

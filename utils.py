@@ -91,8 +91,8 @@ def save_checkpoint(state, is_best: bool, save_dir: str, fold_num:int, exp_name:
 def count_trainable_params(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
-def _metrics_from_preds(all_labels, all_preds):
-    cm = confusion_matrix(all_labels, all_preds, labels=list(range(CFG["num_classes"])))
+def _metrics_from_preds(all_labels, all_preds, cfg):
+    cm = confusion_matrix(all_labels, all_preds, labels=list(range(cfg["num_classes"])))
     # normalize by row (true class)
     cm_norm = cm.astype(np.float32) / np.maximum(cm.sum(axis=1, keepdims=True), 1)
     return {
