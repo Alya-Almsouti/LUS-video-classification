@@ -51,8 +51,8 @@ CFG: Dict[str, Any] = {
     "project": "multitask", 
     "backbone":"resnet18",
 
-    # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_20251218_072156",
-    # "resume_run_id":"1n4exk6s",
+    # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
+    # "resume_run_id":"9d9kav14",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -61,7 +61,7 @@ CFG: Dict[str, Any] = {
     "num_classes":4,
     "max_len" : 75,
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -80,7 +80,7 @@ CFG: Dict[str, Any] = {
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
     "label_smoothing":0.1,
-    "seg_loss_weight" : 0.5,
+    "seg_loss_weight" : 1,
     "embedding_dim": 256,
     "nhead": 1,
     "num_layers": 1,        
@@ -203,7 +203,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
     if scheduler is not None:
         scheduler.step()
 
-
+    print("total_samples_seg", total_samples_seg)
     indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
     print('[IN TRAIN] unique predictions: ', np.unique(np.array(all_preds)))
     print('[IN TRAIN] predictions: ',[all_preds[i] for i in indices])
@@ -263,7 +263,7 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
     epoch_loss = total_loss / max(1, total_samples)
     epoch_loss_cls = total_loss_classification / max(1, total_samples)
     epoch_loss_seg = total_loss_segmentation / max(1, total_samples_seg)
-
+    print("total_samples_seg", total_samples_seg)
     indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
     print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
     print('[IN VAL] predictions: ', [all_preds[i] for i in indices])
