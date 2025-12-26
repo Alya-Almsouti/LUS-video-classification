@@ -36,7 +36,7 @@ from dotenv import load_dotenv
 load_dotenv()
 HPC = os.getenv("HPC")
 print("HPC?", type(HPC), HPC)
-state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251226_084112/best.pt"
 save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
 dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 
@@ -59,9 +59,9 @@ CFG: Dict[str, Any] = {
     "n_splits" : 5,
     "img_size": 224,
     "num_classes":4,
-    "max_len" : 75,
+    "max_len" : 100,
     # training
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
@@ -80,7 +80,7 @@ CFG: Dict[str, Any] = {
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
     "label_smoothing":0.1,
-    "seg_loss_weight" : 1,
+    "seg_loss_weight" : 0.5,
     "embedding_dim": 256,
     "nhead": 1,
     "num_layers": 1,        
@@ -400,7 +400,8 @@ def main():
                             nhead=cfg["nhead"],
                             num_transformer_layers=cfg["num_layers"],
                             dim_feedforward=cfg["dim_feedforward"],
-                            average_and_concat=cfg['average_and_concat'])
+                            average_and_concat=cfg['average_and_concat'],
+                            state_dict_path_dir=state_dict_path_dir)
        
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
         

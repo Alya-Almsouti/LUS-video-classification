@@ -6,7 +6,7 @@ import segmentation_models_pytorch as smp
 class YNetVideoModel(nn.Module):
     def __init__(self, feat_dim=256, num_seg_classes=1, num_classes=4,
                  encoder_name="resnet18", encoder_weights="imagenet",
-                 nhead=8, num_transformer_layers=2, dim_feedforward=512, in_ch=3, average_and_concat=False, freeze_backbone=0):
+                 nhead=8, num_transformer_layers=2, dim_feedforward=512, in_ch=3, average_and_concat=False, freeze_backbone=0,state_dict_path_dir=None):
         super().__init__()
         self.average_and_concat = average_and_concat
         # pretrained SMP Unet
@@ -16,6 +16,10 @@ class YNetVideoModel(nn.Module):
             in_channels=in_ch,
             classes=num_seg_classes,
         )
+        if state_dict_path_dir:
+            ckpt = torch.load(state_dict_path_dir)
+            self.seg_model.load_state_dict(ckpt["model_state"])
+            print("LOADED BACKBONE")
 
         # infer encoder final channels with a single dummy forward (no grad)
         with torch.no_grad():

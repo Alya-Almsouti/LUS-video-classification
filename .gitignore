@@ -3,3 +3,4 @@ wandb/
 __pycache__/
 hierarchical_results/
 .env
+predictions/

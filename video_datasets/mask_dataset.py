@@ -38,7 +38,7 @@ class GroupedVideoDataset(Dataset):
             img, mask = self.transform(img, mask)
             mask = mask[0:1, :, :]
 
-        return img, mask
+        return img, mask, mask_path
 
 
        

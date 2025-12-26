@@ -339,7 +339,7 @@ def main():
             "history": history,
             "epochs_no_improve":epochs_no_improve
         }
-        val_f1 = val_metrics['val_dice']
+        val_f1 = val_metrics['dice']
         is_best = val_f1 > best_f1
         best_path = None
         fold = -1
@@ -355,8 +355,12 @@ def main():
         if HPC == 'True' and epoch in [1, 5, 10, 30]:
             epoch_pass = epoch
         
-        last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics,train_metrics,cfg["num_classes"], epoch_pass)
-        
+        if is_best:
+            best_path = os.path.join(cfg["save_dir"], "best.pt")
+            torch.save(state, best_path)
+            
+        last_path = os.path.join(cfg["save_dir"], "last.pt")
+        torch.save(state, last_path)
         # early stopping
         if epochs_no_improve >= cfg["patience"]:
             print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
