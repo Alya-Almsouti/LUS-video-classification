@@ -2,7 +2,10 @@
 import os
 from pathlib import Path
 from datetime import datetime
-
+from PIL import Image
+import cv2
+import imageio.v3 as iio
+import imageio
 import torch
 from torch.utils.data import DataLoader
 import torchvision.transforms.v2 as T
@@ -16,20 +19,24 @@ from torchvision.utils import make_grid
 from video_datasets.mask_dataset import GroupedVideoDataset
 from utils import set_seed, count_trainable_params
 from PIL import ImageDraw, ImageFont
+import torch.nn.functional as F
+from tqdm import tqdm 
 # --- minimal config (reuse values from your training script) ---
 CFG = {
-    "labels_dir": "/home/alyaalmsouti/VideoWise/video_datasets/non_empty_masks.csv",
+    "splits_dir":"/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/5_Classes/splits.csv",
+    "labels_dir": "/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/5_Classes/data_patient_zone_with_labels.csv",
     "frames_root": "/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames",
     "img_size": 224,
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "batch_size": 32,
     "num_workers": 2,
     "backbone": "resnet18",
-    "state_dict_path": "/home/alyaalmsouti/VideoWise/checkpoints/best.pt",
+    "state_dict_path": "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251226_084112/best.pt",
     "save_dir": "/home/alyaalmsouti/VideoWise/predictions",
     "threshold": 0.5,
     "seed": 42,
 }
+
 
 def denormalize(img):
     mean = torch.tensor(IMAGENET_DEFAULT_MEAN).view(3,1,1)
@@ -72,24 +79,16 @@ def load_checkpoint_to_model(model, ckpt_path, device):
     return model
 
 def main():
+    predicted_videos = os.listdir("/home/alyaalmsouti/VideoWise/predictions/videos")
+    predicted_ids = ['_'.join(x.split('_')[:2]) for x in predicted_videos]
+    print(predicted_ids)
     cfg = CFG
     set_seed(cfg["seed"])
     device = torch.device(cfg["device"])
     print("device:", device)
 
     labels_df = pd.read_csv(cfg["labels_dir"])
-
-    # dataset ids: use same val_set_ids as training
-    train_set_ids = ['PT110', 'ED3', 'PT112', 'PT108', 'PT157', 'PT119', 'PT107.4','PT122', 'PT118', 'PT111', 'ED1', 'PT106', 'PT124', 'PT120', 'ED2','PT113', 'PT121', 'PT105']
-    train_set = GroupedVideoDataset(train_set_ids,labels_df, transform=val_transforms)
-    train_loader = DataLoader(train_set,batch_size=cfg["batch_size"],shuffle=True,
-                              num_workers=cfg["num_workers"],pin_memory=True,drop_last=False,)
-    
-    val_set_ids = ['PT114', 'PT115', 'PT158', 'PT123','PT117', 'PT116', 'PT109']
-
-    val_set = GroupedVideoDataset(val_set_ids, labels_df, transform=val_transforms)
-    val_loader = DataLoader(val_set, batch_size=cfg["batch_size"], shuffle=False,
-                            num_workers=cfg["num_workers"], pin_memory=True, drop_last=False)
+    csv_file_path = os.path.join(cfg["splits_dir"])
 
     model = smp.Unet(
         encoder_name=cfg.get("backbone", "resnet18"),
@@ -104,83 +103,100 @@ def main():
     model = load_checkpoint_to_model(model, cfg["state_dict_path"], device)
     model.eval()
 
-    out_dir = Path(cfg["save_dir"])
-    out_dir.mkdir(parents=True, exist_ok=True)
-    pred_dir = out_dir / "masks"
-    pred_dir.mkdir(parents=True, exist_ok=True)
+    samples = 15
+    labels_df_15 = labels_df.sample(n=samples, random_state=42)
+    predictions_save_path = 'predictions/videos'
+    os.makedirs(predictions_save_path, exist_ok = True)
+    for index, row in tqdm(labels_df.iterrows()):
+        frames_folder_path= row.frames_path.replace("/l/users/alya.almsouti/Ultrasound/", "/home/alyaalmsouti/lungus_dataset/")
+        video_name_id = '_'.join(frames_folder_path.split('/')[5:])
+        if video_name_id in predicted_ids:
+            continue
+        frame_paths = os.listdir(frames_folder_path)
+        if 'masks' in frame_paths:
+            video_name_id = video_name_id + '_has_ann'
+        frame_paths = [f for f in frame_paths if f != "masks"]
 
-    records = []
-    idx_global = 0
-
-    with torch.no_grad():
-        for i, batch in enumerate(val_loader):
-            # assume dataset returns (images, masks) as in training
-            images = batch[0].to(device, non_blocking=True)  # [B,3,H,W]
-            masks = batch[1].to(device, non_blocking=True)   # [B,1,H,W]
-            masks_path = batch[2]
-
-            logits = model(images)                           # [B,1,H,W]
+        frame_paths = sorted(
+            frame_paths,
+            key=lambda x: int(x.split(".")[0].split('_')[-1])
+        )
+        frames = []
+        frames_bf = []
+        original_sizes = None
+        for path in frame_paths:
+            img = Image.open(os.path.join(frames_folder_path,path)).convert('RGB')
+            frames_bf.append(img)
+            original_sizes = img.size[::-1]
+            img = val_transforms(img)
+            frames.append(img)
+        frames_tensor = torch.stack(frames).to(device)
+        with torch.no_grad():
+            logits = model(frames_tensor)                           # [B,1,H,W]
             probs = torch.sigmoid(logits)
-            preds = (probs > cfg["threshold"]).float()      # binary masks
-
-            # compute dice per sample
-            dices = dice_score(preds, masks)
-
-            B = images.size(0)
-            for i in range(B):
-                pred_mask = preds[i]        # [1,H,W]
-                target_mask = masks[i]     # [1,H,W]
-                mask_path = masks_path[i]
-                dice = float(dices[i])
-
-                # save predicted mask as PNG (0/255)
-                img = denormalize(images[i].cpu()).clamp(0,1)
-                gt_mask = masks[i].cpu()        # [1,H,W]
-                pred_mask = preds[i].cpu()      # [1,H,W]
-
-                gt_overlay = overlay_mask(img, gt_mask, alpha=0.4, color="green")
-                pred_overlay = overlay_mask(img, pred_mask, alpha=0.4, color="red")
-
-                grid = make_grid([gt_overlay, pred_overlay], nrow=2)
-                out = to_pil_image(grid)
+            preds = (probs > cfg["threshold"]).float()
+            fg = probs > cfg["threshold"]
+            avg_conf = probs[fg].mean().item() if fg.any() else 0.0
+            video_name_id = video_name_id + f"_{avg_conf:.3f}"
+       
+        T, _, H, W = preds.shape
+        fps = 25  # change if needed
 
 
-                draw = ImageDraw.Draw(out)
+        H_orig, W_orig = original_sizes
+        frames_to_write = []
+        for t in range(T):
+            # original image (unnormalized)
+            img = denormalize(frames_tensor[t].cpu()).clamp(0, 1)
+            img = (img.permute(1, 2, 0).numpy() * 255).astype(np.uint8)
+            img = np.array(frames_bf[t])
 
-                W, H = out.size
-                panel_w = W // 2
-                text_y = 5
+            mask = preds[t:t+1]  # [1,1,h,w]
+            mask = F.interpolate(
+                mask,
+                size=(H_orig, W_orig),
+                mode="nearest"
+            )[0, 0].cpu().numpy()
+            # mask = preds[t, 0].cpu().numpy()
 
-                # Optional: load a font (fallback to default)
-                try:
-                    font = ImageFont.truetype("DejaVuSans.ttf", size=18)
-                except:
-                    font = ImageFont.load_default()
+            # print(mask.shape)
+            # print(img.shape)
+            # red overlay
+            overlay = img.copy()
+            overlay[mask == 1] = [255, 0, 0]
 
-                draw.text((panel_w // 2 - 40, text_y), "Ground Truth", fill="white", font=font)
-                draw.text((panel_w + panel_w // 2 - 35, text_y), "Prediction", fill="white", font=font)
+            blended = cv2.addWeighted(img, 0.6, overlay, 0.4, 0)
+            frames_to_write.append(blended)
 
 
-                fname = f"vis_{idx_global:06d}.png"
-                out.save(str(pred_dir / fname))
+        with imageio.get_writer(
+            os.path.join(predictions_save_path, f'{video_name_id}.mp4'),
+            format="ffmpeg",
+            fps=fps,
+            codec="libx264",
+            macro_block_size=None
+        ) as writer:
+            for frame in frames_to_write:
+                writer.append_data(frame)
+        print(f"Saved video: {os.path.join(predictions_save_path, f'{video_name_id}.mp4')}")
+        # break
 
-                records.append({
-                    "index": idx_global,
-                    "pred_filename": fname,
-                    "target_filename": mask_path,
-                    "dice": dice,
-                })
-                idx_global += 1
-            if i>10:
-                break
 
-    df = pd.DataFrame(records)
-    csv_path = out_dir / f"predictions_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    df.to_csv(csv_path, index=False)
-    mean_dice = df["dice"].mean()
-    print(f"Saved {len(df)} predictions to {pred_dir}")
-    print(f"Per-sample CSV: {csv_path}")
-    print(f"Mean Dice: {mean_dice:.4f}")
 
 if __name__ == "__main__":
     main()
+
+
+
+
+    # # dataset ids: use same val_set_ids as training
+    # train_set_ids = ['PT110', 'ED3', 'PT112', 'PT108', 'PT157', 'PT119', 'PT107.4','PT122', 'PT118', 'PT111', 'ED1', 'PT106', 'PT124', 'PT120', 'ED2','PT113', 'PT121', 'PT105']
+    # train_set = GroupedVideoDataset(train_set_ids,labels_df, transform=val_transforms)
+    # train_loader = DataLoader(train_set,batch_size=cfg["batch_size"],shuffle=True,
+    #                           num_workers=cfg["num_workers"],pin_memory=True,drop_last=False,)
+    
+    # val_set_ids = ['PT114', 'PT115', 'PT158', 'PT123','PT117', 'PT116', 'PT109']
+
+    # val_set = GroupedVideoDataset(val_set_ids, labels_df, transform=val_transforms)
+    # val_loader = DataLoader(val_set, batch_size=cfg["batch_size"], shuffle=False,
+    #                         num_workers=cfg["num_workers"], pin_memory=True, drop_last=False)

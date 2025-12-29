@@ -54,14 +54,14 @@ CFG: Dict[str, Any] = {
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
-    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/Binary_on_Healthy',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":4,
-    "max_len" : 100,
+    "num_classes":2,
+    "max_len" : 75,
     # training
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 2,
     "equal_batches": False,
