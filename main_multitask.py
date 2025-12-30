@@ -99,8 +99,26 @@ WANDB_KEYS = [
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
-dice_loss_fn = smp.losses.DiceLoss(mode="binary")
-def binary_dice_loss_skip_empty(seg_logits, seg_target, smooth=1.0):
+bce_loss = nn.BCEWithLogitsLoss()
+dice_loss = smp.losses.DiceLoss(mode="binary", from_logits=True)
+
+def segmentation_loss_fn(logits, masks):
+    # logits: [B,1,H,W]
+    # masks:  [B,1,H,W] float {0,1}
+    return 0.5 * bce_loss(logits, masks) + 0.5 * dice_loss(logits, masks)
+
+def dice_score(preds, targets, eps=1e-7):
+    # preds, targets: [B,1,H,W] binary {0,1}
+    preds = preds.view(preds.size(0), -1)
+    targets = targets.view(targets.size(0), -1)
+
+    intersection = (preds * targets).sum(dim=1)
+    union = preds.sum(dim=1) + targets.sum(dim=1)
+
+    dice = (2 * intersection + eps) / (union + eps)
+    return dice.mean()
+
+def segmentation_loss_skip_empty(seg_logits, seg_target, smooth=1.0):
     """
     Binary Dice loss computed only on frames whose GT mask has any positive pixel.
     Args:
@@ -110,9 +128,11 @@ def binary_dice_loss_skip_empty(seg_logits, seg_target, smooth=1.0):
 
     Returns:
       seg_loss: scalar Tensor (requires_grad if computed from preds)
+      dice_score: dice score 
       n_selected: int, number of frames used in the loss
     """
     # normalize shapes -> (B*T, 1, H, W)
+    print("DICE SCORE IS NOT WORKING PROPERLY FIX THAT BEFORE TRAINING")
     B, T = seg_logits.shape[0], seg_logits.shape[1]
     
     pred_flat = seg_logits.view(B * T, seg_logits.shape[2], seg_logits.shape[3], seg_logits.shape[4])
@@ -126,16 +146,21 @@ def binary_dice_loss_skip_empty(seg_logits, seg_target, smooth=1.0):
     n_selected = int(has_foreground.sum().item())
 
     if n_selected == 0:
-        return torch.tensor(0.0, device=device, requires_grad=True), 0
+        return torch.tensor(0.0, device=device, requires_grad=True), 0, 0
 
     pred_sel = pred_flat[has_foreground]          # (N_sel,1,H,W)
     tgt_sel = tgt_flat[has_foreground].float()    # (N_sel,1,H,W)
     tgt_sel = tgt_sel.to(device)
 
-    # SMP Dice loss (expects logits)
-    seg_loss = dice_loss_fn(pred_sel, tgt_sel)
+    # Dice + Bce
+    seg_loss = segmentation_loss_fn(pred_sel, tgt_sel)
 
-    return seg_loss, n_selected
+    # Dice score for the masks
+    probs_sel = torch.sigmoid(pred_sel)
+    preds_sel = (probs_sel > 0.5).float()
+    batch_dice = dice_score(preds_sel, tgt_sel).item()
+
+    return seg_loss, n_selected, batch_dice
 
 # =========================
 # Train / Val loops
@@ -151,7 +176,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
     total_samples_seg = 0
 
     all_preds, all_labels = [], []
-
+    total_dice_score = 0
     pbar = tqdm(loader, desc="Train", leave=False)
     for step, batch in enumerate(pbar, 1):
         images = batch[0].to(device, non_blocking=True)
@@ -168,7 +193,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
 
         seg_logits, logits = model(images, attn_mask)   # seg_logits: (B,T,1,H,W)  ; logits: (B, num_classes)
         cls_loss = criterion(logits, labels)
-        seg_loss, n_selected = binary_dice_loss_skip_empty(seg_logits, seg_masks)
+        seg_loss, n_selected, dice_score = segmentation_loss_skip_empty(seg_logits, seg_masks)
 
         loss = cls_loss + cfg['seg_loss_weight'] * seg_loss
 
@@ -187,6 +212,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         total_loss += loss.item() * bs
         total_loss_classification += cls_loss.item() * bs
         total_loss_segmentation += seg_loss.item() * n_selected
+        total_dice_score += dice_score * n_selected
         total_samples += bs
         total_samples_seg += n_selected
 
@@ -218,6 +244,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         "loss": epoch_loss,
         "loss_seg": epoch_loss_seg,
         "loss_cls": epoch_loss_cls,
+        "dice_score" : total_dice_score,
         "balanced_acc": m["balanced_acc"],
         "f1_macro": m["f1_macro"],
         "f1_weighted": m["f1_weighted"],

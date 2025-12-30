@@ -14,6 +14,7 @@ from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
 from torch.utils.data import DataLoader
 import math
+
 class GroupedVideoDataset(Dataset):
     def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,radon_type=0,transform=None, get_frames_chosen = False, masks = False):
         self.patient_vid_ids_with_labels = []
@@ -81,6 +82,7 @@ class GroupedVideoDataset(Dataset):
 
         if self.masks:
             masks_tensor = torch.stack(masks)
+            # convert from 3 to 1 channel
             masks_tensor = masks_tensor.mean(dim=1, keepdim=True)
             return frames_tensor, masks_tensor, label, patient_zone_id 
         if self.get_frames_chosen:
@@ -149,10 +151,6 @@ def collate_videos(batch):
         # return videos_padded, lengths, labels, attn_mask, list(ids), chosen_frames
     return videos_padded, lengths, labels, attn_mask, list(ids)
 
-def normalize(arr, mean, std):
-    mean = torch.as_tensor(mean, dtype=arr.dtype, device=arr.device)
-    std = torch.as_tensor(std, dtype=arr.dtype, device=arr.device)
-    return (arr - mean) / std
 
 class FixedMixStratifiedBatchSampler:
     """
