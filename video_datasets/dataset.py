@@ -16,8 +16,9 @@ from torch.utils.data import DataLoader
 import math
 
 class GroupedVideoDataset(Dataset):
-    def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,radon_type=0,transform=None, get_frames_chosen = False, masks = False):
+    def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,radon_type=0,transform=None, get_frames_chosen = False, masks = False, masks_df=None):
         self.patient_vid_ids_with_labels = []
+
         for row in labels_df.itertuples(index=False):
             if row.Patient_Zone_ID.split("_")[0] in patinets_list:
                 id, label = row.Patient_Zone_ID, row.label
@@ -35,39 +36,34 @@ class GroupedVideoDataset(Dataset):
         self.data_set_name = os.path.basename(root_dir)
         self.get_frames_chosen = get_frames_chosen
         self.masks = masks
+        self.masks_df = masks_df
 
     def __len__(self):
         return len(self.patient_vid_ids_with_labels)
 
     def __getitem__(self, idx):
+
         patient_zone_id, label = self.patient_vid_ids_with_labels[idx]
         patient_zone_id_splits =patient_zone_id.split("_")
         frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
-        masks_folder = os.path.join(frames_folder, 'masks')
 
-            
-        frame_paths, chosen_frames = self.get_gaussian_distributed_frames([path for path in os.listdir(frames_folder) if path != 'masks'])
+        valid_masks_number = self.masks_df[self.masks_df['patient_zone_id'] == patient_zone_id]['mask_number'].tolist()
 
-        if not os.path.exists(masks_folder):
-            masks_paths = []
-        else:
-            masks_paths = sorted(
-                os.listdir(masks_folder),
-                key=lambda x: int(x.split(".")[0])
-            )
+        frame_paths, _ = self.get_gaussian_distributed_frames([path for path in os.listdir(frames_folder) if path != 'masks'])
 
         frames = []
         masks = []
-        for path, frames_order in zip(frame_paths, chosen_frames):
+        for path in  frame_paths:
             img = Image.open(os.path.join(frames_folder,path)).convert('RGB')
+            frame_number = int(path.split(".")[0].split("_")[-1])
 
             if self.masks:
-                if not masks_paths:
-                    mask = Image.new("L", img.size, 0)
+                if (frame_number + 1) in valid_masks_number:
+                    mask_path = self.masks_df[(self.masks_df['patient_zone_id'] == patient_zone_id) & (self.masks_df['mask_number'] == frame_number+1)]['mask_path'].iloc[0]
+                    print(mask_path)
+                    mask = Image.open(mask_path)
                 else:
-                    mask_path = masks_paths[frames_order]
-                    mask = Image.open(os.path.join(masks_folder,mask_path))
-                    # mask = Image.open(os.path.join(masks_folder,mask_path)).convert('RGB')
+                    mask = Image.new("L", img.size, 0)
             if self.transform:
                 if self.masks:
                     img, mask = self.transform(img, mask)
@@ -231,17 +227,17 @@ class FixedMixStratifiedBatchSampler:
         self.epoch += 1
 
 
+
 if __name__ == "__main__":
     from tqdm import tqdm
     print("inside main")
-    splits_dir = '/l/users/alya.almsouti/Ultrasound/3_Classes'
-    root_dir='/l/users/alya.almsouti/Ultrasound/Lung_Database_Frames'
+    splits_dir = '/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/4_Classes'
+    root_dir='/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames'
     labels_csv_path = os.path.join(splits_dir, 'data_patient_zone_with_labels.csv')
     csv_file_path = os.path.join(splits_dir, 'splits.csv')
     csv_file = pd.read_csv(csv_file_path)
     labels_df = pd.read_csv(labels_csv_path)
     cfg = {"img_size": 224}
-    print("what")
     val_transforms = T.Compose(
             [
                 T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
@@ -250,17 +246,36 @@ if __name__ == "__main__":
                 T.RandomHorizontalFlip(0.5),
                 T.RandomApply([T.RandomRotation(degrees=10)], p=0.8),
                 T.ToTensor(),
-                T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
+                # T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
                 T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
             ]
         )
-    print("is")
+    mask_paths_csv_path = '/home/alyaalmsouti/lungus_dataset/all_masks_with_clean_marked.csv'
+    mask_paths_df = pd.read_csv(mask_paths_csv_path)
+    mask_paths_df = mask_paths_df[mask_paths_df['valid']]
+    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
+        "/data/nvme1/alyaalmsouti/Lung_Database_Point",
+        "/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames",
+        regex=False
+    )
+    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
+        r"/z(\d+)/", r"/Z\1/", regex=True
+    )
+    mask_paths_df["mask_number"] = (
+        mask_paths_df["mask_path"]
+        .str.split("/")
+        .str[-1]
+        .str.split(".")
+        .str[0]
+        .astype(int)
+    )
     for split in range(0, 5):
-        print('taking')
         train_set_ids = csv_file[csv_file['split'] != split]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == split]['Patient_ID'].tolist()
-        train_set = GroupedVideoDataset(root_dir,train_set_ids,labels_df, transform=val_transforms, masks = True)
-        
+        train_set = GroupedVideoDataset(root_dir,train_set_ids,labels_df, transform=val_transforms, masks = True, masks_df=mask_paths_df)
+        for tt in train_set:
+            continue
+
 
         # train_loader = DataLoader(
         #     train_set,
