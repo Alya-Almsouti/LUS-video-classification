@@ -363,8 +363,7 @@ def main():
     )
 
     # get 5 cross fold information
-    labels_csv_path = cfg["mask_paths_csv"]
-    mask_paths_df = pd.read_csv(labels_csv_path)
+    mask_paths_df = pd.read_csv(cfg["mask_paths_csv"])
     mask_paths_df = mask_paths_df[mask_paths_df['valid']]
     mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
         "/data/nvme1/alyaalmsouti/Lung_Database_Point",
