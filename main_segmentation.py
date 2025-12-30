@@ -21,7 +21,7 @@ from utils import *
 from video_datasets.mask_dataset import GroupedVideoDataset
 import torch.nn.functional as F
 import segmentation_models_pytorch as smp
-from segmentation_models_pytorch.metrics import f1_score
+from sklearn.model_selection import GroupKFold
 # =========================
 # Config
 # =========================
@@ -49,7 +49,7 @@ CFG: Dict[str, Any] = {
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
-    "labels_dir":f'/home/alyaalmsouti/VideoWise/video_datasets/non_empty_masks.csv',
+    "mask_paths_csv":f'/home/alyaalmsouti/lungus_dataset/all_masks_with_clean_marked.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     # "n_splits" : 5,
     "img_size": 224,
@@ -179,65 +179,16 @@ def validate_one_epoch(model, loader, loss_fn, device, cfg):
         "dice": total_dice / total_samples,
     }
 
+
 # =========================
-# Main
+# Train one epoch
 # =========================
-def main():
-    cfg = CFG
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"unet_{timestamp}"
-    resume_path = cfg.get("resume")
-    if resume_path:
-        run_name = cfg["resume"].split('/')[-1]
-    exp_name = run_name
-
-    # exp_name = f"{run_name}_{timestamp}"
-
-    set_seed(cfg["seed"])
-    device = torch.device(cfg["device"])
-    print(f"Using device: {device}")
-
-    # datasets / loaders
-    train_transforms = T.Compose(
-        [
-            T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
-            T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
-            T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.7, 1.0))], p=0.8),
-            T.RandomHorizontalFlip(0.5),
-            T.RandomApply([T.RandomRotation(degrees=10)], p=0.8),
-            T.ToTensor(),
-            # T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
-            T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
-        ]
-    )
-    val_transforms = T.Compose(
-        [
-            T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
-            T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
-            T.ToTensor(),
-            T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
-        ]
-    )
-
-    # get 5 cross fold information
-    labels_csv_path = cfg["labels_dir"]
-    labels_df = pd.read_csv(labels_csv_path)
-
-    # Saving config
-    config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
-    Path(os.path.dirname(config_path)).mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w") as f:
-        json.dump(cfg, f, indent=4)
-    print(f"Config saved to {config_path}")
-
+def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name, cfg, device,resume_path, fold):
 
     best_val_metrics, corresponding_train_metrics = {}, {}
-
-    train_set_ids = ['PT110', 'ED3', 'PT112', 'PT108', 'PT157', 'PT119', 'PT107.4','PT122', 'PT118', 'PT111', 'ED1', 'PT106', 'PT124', 'PT120', 'ED2','PT113', 'PT121', 'PT105']
-    val_set_ids = ['PT114', 'PT115', 'PT158', 'PT123','PT117', 'PT116', 'PT109']
-    train_set = GroupedVideoDataset(train_set_ids,labels_df, transform=train_transforms)
-    val_set = GroupedVideoDataset(val_set_ids,labels_df, transform=val_transforms)
-
+    train_set = GroupedVideoDataset(train_set_ids,mask_paths_df, transform=train_transforms)
+    val_set = GroupedVideoDataset(val_set_ids,mask_paths_df, transform=val_transforms)
+    print("In FOLD ", fold)
     print('Train and Val set sizes', len(train_set), len(val_set))
 
     train_loader = DataLoader(
@@ -271,7 +222,6 @@ def main():
     
     model.to(device)
 
-    opt_name = cfg.get("optimizer", "adamw").lower()
     optimizer = optim.AdamW(
         model.parameters(),
         lr=cfg["learning_rate"],
@@ -342,7 +292,6 @@ def main():
         val_f1 = val_metrics['dice']
         is_best = val_f1 > best_f1
         best_path = None
-        fold = -1
         if is_best:
             best_f1 = val_f1
             epochs_no_improve = 0
@@ -354,28 +303,94 @@ def main():
         epoch_pass = None
         if HPC == 'True' and epoch in [1, 5, 10, 30]:
             epoch_pass = epoch
-        
+
+        fold_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}")
+        Path(fold_dir).mkdir(parents=True, exist_ok=True)
+
         if is_best:
-            best_path = os.path.join(cfg["save_dir"], "best.pt")
+            best_path = os.path.join(fold_dir, "best.pt")
             torch.save(state, best_path)
             
-        last_path = os.path.join(cfg["save_dir"], "last.pt")
+        last_path = os.path.join(fold_dir, "last.pt")
         torch.save(state, last_path)
         # early stopping
         if epochs_no_improve >= cfg["patience"]:
             print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
             break
 
-        save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, cfg['save_dir'], exp_name, -1)
+        save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, cfg['save_dir'], exp_name, fold)
 
     if cfg["use_wandb"]:
         wandb.finish()
+# =========================
+# Main
+# =========================
 
+def main():
+    cfg = CFG
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    run_name = f"unet_{timestamp}"
+    resume_path = cfg.get("resume")
+    if resume_path:
+        run_name = cfg["resume"].split('/')[-1]
+    exp_name = run_name
+
+
+    set_seed(cfg["seed"])
+    device = torch.device(cfg["device"])
+    print(f"Using device: {device}")
+
+    # datasets / loaders
+    train_transforms = T.Compose(
+        [
+            T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+            T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
+            T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.7, 1.0))], p=0.8),
+            T.RandomHorizontalFlip(0.5),
+            T.RandomApply([T.RandomRotation(degrees=10)], p=0.8),
+            T.ToTensor(),
+            # T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
+            T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
+        ]
+    )
+    val_transforms = T.Compose(
+        [
+            T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+            T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
+            T.ToTensor(),
+            T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
+        ]
+    )
+
+    # get 5 cross fold information
+    labels_csv_path = cfg["mask_paths_csv"]
+    mask_paths_df = pd.read_csv(labels_csv_path)
+    mask_paths_df = mask_paths_df[mask_paths_df['valid']]
+    mask_paths_df["patient"] = mask_paths_df["patient_zone_id"].astype(str).str.split("_").str[0]
+
+    # split the patinets for 5 cross fold validation:
+    gkf = GroupKFold(n_splits=5)
+    # indices for each row in the dataframe
+    all_idx = np.arange(len(mask_paths_df))
+    # groups = patient for each row
+    groups = mask_paths_df["patient"].values
+
+    # Saving config
     config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
     Path(os.path.dirname(config_path)).mkdir(parents=True, exist_ok=True)
     with open(config_path, "w") as f:
         json.dump(cfg, f, indent=4)
     print(f"Config saved to {config_path}")
+
+
+    for fold, (train_idx, val_idx) in enumerate(gkf.split(all_idx, groups=groups), start=0):
+    # If your GroupedVideoDataset expects patient IDs:
+        train_set_ids = mask_paths_df.iloc[train_idx]["patient"].unique().tolist()
+        val_set_ids   = mask_paths_df.iloc[val_idx]["patient"].unique().tolist()
+        train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name,cfg, device,resume_path, fold)
+
+
+    
 
 
 if __name__ == "__main__":
