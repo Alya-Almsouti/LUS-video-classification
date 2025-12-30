@@ -30,7 +30,7 @@ torch.autograd.set_detect_anomaly(True)
 from dotenv import load_dotenv
 load_dotenv()
 HPC = os.getenv("HPC")
-print("HPC?", type(HPC), HPC)
+
 state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
 save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
 dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
@@ -366,9 +366,17 @@ def main():
     labels_csv_path = cfg["mask_paths_csv"]
     mask_paths_df = pd.read_csv(labels_csv_path)
     mask_paths_df = mask_paths_df[mask_paths_df['valid']]
+    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
+        "/data/nvme1/alyaalmsouti/Lung_Database_Point",
+        cfg['frames_root'],
+        regex=False
+    )
+    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
+        r"/z(\d+)/", r"/Z\1/", regex=True
+    )
     mask_paths_df["patient"] = mask_paths_df["patient_zone_id"].astype(str).str.split("_").str[0]
 
-    # split the patinets for 5 cross fold validation:
+    # split the patients for 5 cross fold validation:
     gkf = GroupKFold(n_splits=5)
     # indices for each row in the dataframe
     all_idx = np.arange(len(mask_paths_df))

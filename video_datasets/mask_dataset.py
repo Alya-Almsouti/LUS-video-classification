@@ -15,10 +15,10 @@ from timm.data.transforms import str_to_pil_interp
 from torch.utils.data import DataLoader
 import math
 class GroupedVideoDataset(Dataset):
-    def __init__(self, patinets_list, mask_paths_csv,transform=None):
+    def __init__(self, patients_list, mask_paths_csv,transform=None):
         self.patient_vid_ids_with_mask_paths = []
         for row in mask_paths_csv.itertuples(index=False):
-            if row.patinet in patinets_list:
+            if row.patient in patients_list:
                 id, mask_path = row.patient_zone_id, row.mask_path
                 self.patient_vid_ids_with_mask_paths.append((id, mask_path))
         self.transform = transform
