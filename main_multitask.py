@@ -59,7 +59,7 @@ CFG: Dict[str, Any] = {
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "mask_paths_csv_path":f'{dataset_root_dir}all_masks_with_clean_marked.csv',
     "n_splits" : 5,
-    "img_size": 224,
+    "img_size": 256,
     "num_classes":4,
     "max_len" : 50,
     # training
@@ -82,7 +82,7 @@ CFG: Dict[str, Any] = {
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
     "label_smoothing":0.1,
-    "seg_loss_weight" : 1,
+    "seg_loss_weight" : 0,
     "embedding_dim": 256,
     "nhead": 1,
     "num_layers": 1,        

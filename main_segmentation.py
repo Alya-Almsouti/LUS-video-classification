@@ -52,9 +52,9 @@ CFG: Dict[str, Any] = {
     "mask_paths_csv":f'/home/alyaalmsouti/lungus_dataset/all_masks_with_clean_marked.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     # "n_splits" : 5,
-    "img_size": 224,
+    "img_size": 256,
     # training
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 32,
     "num_workers":2,
