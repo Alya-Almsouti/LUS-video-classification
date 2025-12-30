@@ -54,7 +54,7 @@ CFG: Dict[str, Any] = {
     # "n_splits" : 5,
     "img_size": 224,
     # training
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 32,
     "num_workers":2,

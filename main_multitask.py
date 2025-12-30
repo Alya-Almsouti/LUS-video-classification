@@ -36,7 +36,8 @@ from dotenv import load_dotenv
 load_dotenv()
 HPC = os.getenv("HPC")
 print("HPC?", type(HPC), HPC)
-state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251226_084112/best.pt"
+# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251226_084112/best.pt"
+state_dict_path_dir = None
 save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
 dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 
@@ -54,23 +55,24 @@ CFG: Dict[str, Any] = {
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
-    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/Binary_on_Healthy',
+    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
+    "mask_paths_csv_path":f'{dataset_root_dir}all_masks_with_clean_marked.csv',
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":2,
-    "max_len" : 75,
+    "num_classes":4,
+    "max_len" : 50,
     # training
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
-    "batch_size": 2,
-    "equal_batches": False,
+    "batch_size": 4,
+    "equal_batches": True,
     "target_per_epoch": 100,  
     "num_workers": 2,
     "learning_rate": 1e-5,
     "backbone_learning_rate": 1e-5,
     "weight_decay": 0.005,
-    "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing, 3 linear probing then full finetuning, 4 linear probing and partial finetuning
+    "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 
     "probing_epochs":3,
     "average_and_concat" : True, 
     "seed": 42,
@@ -80,7 +82,7 @@ CFG: Dict[str, Any] = {
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
     "label_smoothing":0.1,
-    "seg_loss_weight" : 0.5,
+    "seg_loss_weight" : 1,
     "embedding_dim": 256,
     "nhead": 1,
     "num_layers": 1,        
@@ -118,13 +120,12 @@ def dice_score(preds, targets, eps=1e-7):
     dice = (2 * intersection + eps) / (union + eps)
     return dice.mean()
 
-def segmentation_loss_skip_empty(seg_logits, seg_target, smooth=1.0):
+def segmentation_loss_skip_empty(seg_logits, seg_target):
     """
     Binary Dice loss computed only on frames whose GT mask has any positive pixel.
     Args:
       seg_logits: Tensor, shape (B, T, 1, H, W)
       seg_target: Tensor, shape (B, T, H, W) or (B, T, 1, H, W)  (0/1)
-      smooth: float, smoothing factor for Dice
 
     Returns:
       seg_loss: scalar Tensor (requires_grad if computed from preds)
@@ -132,16 +133,16 @@ def segmentation_loss_skip_empty(seg_logits, seg_target, smooth=1.0):
       n_selected: int, number of frames used in the loss
     """
     # normalize shapes -> (B*T, 1, H, W)
-    print("DICE SCORE IS NOT WORKING PROPERLY FIX THAT BEFORE TRAINING")
+
     B, T = seg_logits.shape[0], seg_logits.shape[1]
     
-    pred_flat = seg_logits.view(B * T, seg_logits.shape[2], seg_logits.shape[3], seg_logits.shape[4])
+    pred_flat = seg_logits.reshape(B*T, seg_logits.shape[2], seg_logits.shape[3], seg_logits.shape[4])
+    tgt_flat  = seg_target.reshape(B*T, seg_target.shape[2], seg_target.shape[3], seg_target.shape[4])
 
-    tgt_flat = seg_target.view(B * T, seg_target.shape[2], seg_target.shape[3], seg_target.shape[4])
 
     device = pred_flat.device
 
-    # detect frames with any positive pixel
+    # detect frames with any positive pixel (valid frames)
     has_foreground = tgt_flat.view(B * T, -1).sum(dim=1) > 0
     n_selected = int(has_foreground.sum().item())
 
@@ -238,13 +239,14 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
     epoch_loss = total_loss / max(1, total_samples)
     epoch_loss_cls = total_loss_classification / max(1, total_samples)
     epoch_loss_seg = total_loss_segmentation / max(1, total_samples_seg)
+    avg_dice = total_dice_score / max(1, total_samples_seg)
     m = _metrics_from_preds(all_labels, all_preds, cfg)
 
     return {
         "loss": epoch_loss,
         "loss_seg": epoch_loss_seg,
         "loss_cls": epoch_loss_cls,
-        "dice_score" : total_dice_score,
+        "dice_score" : avg_dice,
         "balanced_acc": m["balanced_acc"],
         "f1_macro": m["f1_macro"],
         "f1_weighted": m["f1_weighted"],
@@ -262,6 +264,7 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
     total_samples_seg = 0
 
     all_preds, all_labels = [], []
+    total_dice_score = 0
 
     pbar = tqdm(loader, desc="Val", leave=False)
     for batch in pbar:
@@ -272,7 +275,7 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
     
         seg_logits, logits = model(images, attn_mask)   # seg_logits: (B,T,1,H,W)  ; logits: (B, num_classes)
         cls_loss = criterion(logits, labels)
-        seg_loss, n_selected = binary_dice_loss_skip_empty(seg_logits, seg_masks)
+        seg_loss, n_selected, dice_score = segmentation_loss_skip_empty(seg_logits, seg_masks)
 
         loss = cls_loss + cfg['seg_loss_weight'] * seg_loss        
 
@@ -280,6 +283,7 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
         total_loss += loss.item() * bs
         total_loss_classification += cls_loss.item() * bs
         total_loss_segmentation += seg_loss.item() * n_selected
+        total_dice_score += dice_score * n_selected
         total_samples += bs
         total_samples_seg += n_selected
 
@@ -290,6 +294,7 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
     epoch_loss = total_loss / max(1, total_samples)
     epoch_loss_cls = total_loss_classification / max(1, total_samples)
     epoch_loss_seg = total_loss_segmentation / max(1, total_samples_seg)
+    avg_dice = total_dice_score / max(1, total_samples_seg)
     print("total_samples_seg", total_samples_seg)
     indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
     print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
@@ -301,6 +306,7 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
         "loss": epoch_loss,
         "loss_seg": epoch_loss_seg,
         "loss_cls": epoch_loss_cls,
+        "dice_score" : avg_dice,
         "balanced_acc": m["balanced_acc"],
         "f1_macro": m["f1_macro"],
         "f1_weighted": m["f1_weighted"],
@@ -348,6 +354,25 @@ def main():
         ]
     )
 
+    #init the mask_path_df here
+    mask_paths_df = pd.read_csv(cfg['mask_paths_csv_path'])
+    mask_paths_df = mask_paths_df[mask_paths_df['valid']] #keep valid masks only
+    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace( #alter the paths roots
+        "/data/nvme1/alyaalmsouti/Lung_Database_Point",
+        cfg['frames_root'],
+        regex=False
+    )
+    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace( #capitalize the z
+        r"/z(\d+)/", r"/Z\1/", regex=True
+    )
+    mask_paths_df["mask_number"] = ( # add te mask number
+        mask_paths_df["mask_path"]
+        .str.split("/")
+        .str[-1]
+        .str.split(".")
+        .str[0]
+        .astype(int)
+    )
     # get 5 cross fold information
     labels_csv_path = os.path.join(cfg["splits_dir"], 'data_patient_zone_with_labels.csv')
     csv_file_path = os.path.join(cfg["splits_dir"], 'splits.csv')
@@ -380,8 +405,8 @@ def main():
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
     
-        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms, masks = True)
-        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=val_transforms, masks= True)
+        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms, masks = True, masks_df=mask_paths_df)
+        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=val_transforms, masks= True, masks_df=mask_paths_df)
 
         print('Train and Val set sizes', len(train_set), len(val_set))
 
@@ -433,7 +458,6 @@ def main():
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
         
         model.to(device)
-        print("decide", device)
 
         # loss / optimizer
         if not cfg['equal_batches']:
@@ -489,12 +513,6 @@ def main():
                 ]
             )
 
-        # per-step scheduler: warmup -> cosine
-        # total_steps = cfg["epochs"] * max(1, len(train_loader))
-        # warmup_steps = max(1, int(cfg["warmup_ratio"] * total_steps))
-        # main_steps = max(1, total_steps - warmup_steps)
-        # total_steps = cfg["epochs"] * max(1, len(train_loader))
-        # warmup = LinearLR(optimizer, start_factor=1e-3, end_factor=1.0, total_iters=warmup_steps)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
             optimizer,
             T_max=cfg["epochs"],
@@ -600,12 +618,6 @@ def main():
 
         if cfg["use_wandb"]:
             wandb.finish()
-
-    config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
-    Path(os.path.dirname(config_path)).mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w") as f:
-        json.dump(cfg, f, indent=4)
-    print(f"Config saved to {config_path}")
 
 
 if __name__ == "__main__":

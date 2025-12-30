@@ -13,7 +13,7 @@ import torchvision.transforms.v2 as T
 from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
 from torch.utils.data import DataLoader
-import math
+import cv2
 
 class GroupedVideoDataset(Dataset):
     def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,radon_type=0,transform=None, get_frames_chosen = False, masks = False, masks_df=None):
@@ -37,6 +37,7 @@ class GroupedVideoDataset(Dataset):
         self.get_frames_chosen = get_frames_chosen
         self.masks = masks
         self.masks_df = masks_df
+        self.kernel = np.ones((3, 3), np.uint8)
 
     def __len__(self):
         return len(self.patient_vid_ids_with_labels)
@@ -60,8 +61,12 @@ class GroupedVideoDataset(Dataset):
             if self.masks:
                 if (frame_number + 1) in valid_masks_number:
                     mask_path = self.masks_df[(self.masks_df['patient_zone_id'] == patient_zone_id) & (self.masks_df['mask_number'] == frame_number+1)]['mask_path'].iloc[0]
-                    print(mask_path)
-                    mask = Image.open(mask_path)
+                    mask = Image.open(mask_path).convert("L")
+                    # Apply open then close
+                    mask = (np.array(mask) > 0).astype(np.uint8) * 255
+                    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self.kernel)
+                    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, self.kernel)
+                    mask = Image.fromarray(mask, "L")
                 else:
                     mask = Image.new("L", img.size, 0)
             if self.transform:
