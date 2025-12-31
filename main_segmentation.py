@@ -49,7 +49,7 @@ CFG: Dict[str, Any] = {
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
-    "mask_paths_csv":f'/home/alyaalmsouti/lungus_dataset/all_masks_with_clean_marked.csv',
+    "mask_paths_csv":f'/home/alyaalmsouti/lungus_dataset/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     # "n_splits" : 5,
     "img_size": 256,
@@ -183,9 +183,10 @@ def validate_one_epoch(model, loader, loss_fn, device, cfg):
 # =========================
 # Train one epoch
 # =========================
+best_val_metrics, corresponding_train_metrics = {}, {}
 def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name, cfg, device,resume_path, fold):
 
-    best_val_metrics, corresponding_train_metrics = {}, {}
+    
     train_set = GroupedVideoDataset(train_set_ids,mask_paths_df, transform=train_transforms)
     val_set = GroupedVideoDataset(val_set_ids,mask_paths_df, transform=val_transforms)
     print("In FOLD ", fold)

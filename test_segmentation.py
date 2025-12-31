@@ -7,31 +7,29 @@ import cv2
 import imageio.v3 as iio
 import imageio
 import torch
-from torch.utils.data import DataLoader
+import csv
 import torchvision.transforms.v2 as T
-from torchvision.transforms.functional import to_pil_image
 import pandas as pd
 import numpy as np
 from timm.data.transforms import str_to_pil_interp
 from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 import segmentation_models_pytorch as smp
-from torchvision.utils import make_grid
 from video_datasets.mask_dataset import GroupedVideoDataset
 from utils import set_seed, count_trainable_params
-from PIL import ImageDraw, ImageFont
 import torch.nn.functional as F
 from tqdm import tqdm 
 # --- minimal config (reuse values from your training script) ---
 CFG = {
     "splits_dir":"/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/5_Classes/splits.csv",
     "labels_dir": "/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/5_Classes/data_patient_zone_with_labels.csv",
+    "masks_csv_path": "/home/alyaalmsouti/lungus_dataset/all_masks_with_clean_marked.csv",
     "frames_root": "/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames",
-    "img_size": 224,
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "img_size": 256,
+    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "batch_size": 32,
     "num_workers": 2,
     "backbone": "resnet18",
-    "state_dict_path": "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251226_084112/best.pt",
+    "state_dict_path": "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251230_171852/fold_3/best.pt",
     "save_dir": "/home/alyaalmsouti/VideoWise/predictions",
     "threshold": 0.5,
     "seed": 42,
@@ -71,7 +69,7 @@ def dice_score(preds, targets, eps=1e-7):
     return dice.cpu().numpy()
 
 def load_checkpoint_to_model(model, ckpt_path, device):
-    ckpt = torch.load(ckpt_path, map_location=device)
+    ckpt = torch.load(ckpt_path, map_location=device, weights_only = True)
     if isinstance(ckpt, dict) and "model_state" in ckpt:
         model.load_state_dict(ckpt["model_state"])
     else:
@@ -88,7 +86,7 @@ def main():
     print("device:", device)
 
     labels_df = pd.read_csv(cfg["labels_dir"])
-    csv_file_path = os.path.join(cfg["splits_dir"])
+    masks_df = pd.read_csv(cfg["masks_csv_path"])
 
     model = smp.Unet(
         encoder_name=cfg.get("backbone", "resnet18"),
@@ -103,18 +101,28 @@ def main():
     model = load_checkpoint_to_model(model, cfg["state_dict_path"], device)
     model.eval()
 
-    samples = 15
-    labels_df_15 = labels_df.sample(n=samples, random_state=42)
+    samples = 250
+    start = 750
+    print('len label df:', len(labels_df))
+    labels_df_15 = labels_df[start:]
     predictions_save_path = 'predictions/videos'
     os.makedirs(predictions_save_path, exist_ok = True)
-    for index, row in tqdm(labels_df.iterrows()):
+
+    for _, row in tqdm(labels_df_15.iterrows(), total=len(labels_df_15), desc = "Processing"):
         frames_folder_path= row.frames_path.replace("/l/users/alya.almsouti/Ultrasound/", "/home/alyaalmsouti/lungus_dataset/")
         video_name_id = '_'.join(frames_folder_path.split('/')[5:])
         if video_name_id in predicted_ids:
             continue
+
         frame_paths = os.listdir(frames_folder_path)
+        print(frames_folder_path)
         if 'masks' in frame_paths:
-            video_name_id = video_name_id + '_has_ann'
+            continue
+
+        masks_new_path = os.path.join(frames_folder_path, 'masks')
+        mask_overlay_path = frames_folder_path.replace('Lung_Database_Frames', 'Lung_Database_Frames_Overlay')
+
+
         frame_paths = [f for f in frame_paths if f != "masks"]
 
         frame_paths = sorted(
@@ -130,6 +138,8 @@ def main():
             original_sizes = img.size[::-1]
             img = val_transforms(img)
             frames.append(img)
+        if len(frames) > 400:
+            continue
         frames_tensor = torch.stack(frames).to(device)
         with torch.no_grad():
             logits = model(frames_tensor)                           # [B,1,H,W]
@@ -137,36 +147,54 @@ def main():
             preds = (probs > cfg["threshold"]).float()
             fg = probs > cfg["threshold"]
             avg_conf = probs[fg].mean().item() if fg.any() else 0.0
-            video_name_id = video_name_id + f"_{avg_conf:.3f}"
+            video_name_id_with_conf = video_name_id + f"_{avg_conf:.3f}"
        
         T, _, H, W = preds.shape
-        fps = 25  # change if needed
+        fps = 40  # change if needed
 
-
+        os.makedirs(masks_new_path, exist_ok=True)
+        os.makedirs(mask_overlay_path, exist_ok=True)
         H_orig, W_orig = original_sizes
         frames_to_write = []
-        for t in range(T):
-            # original image (unnormalized)
-            img = denormalize(frames_tensor[t].cpu()).clamp(0, 1)
-            img = (img.permute(1, 2, 0).numpy() * 255).astype(np.uint8)
-            img = np.array(frames_bf[t])
 
-            mask = preds[t:t+1]  # [1,1,h,w]
-            mask = F.interpolate(
-                mask,
-                size=(H_orig, W_orig),
-                mode="nearest"
-            )[0, 0].cpu().numpy()
-            # mask = preds[t, 0].cpu().numpy()
+        with open(cfg["masks_csv_path"], "a", newline="") as f:
+            writer = csv.writer(f)
+            for t in range(T):
+                # original image (unnormalized)
+                img = denormalize(frames_tensor[t].cpu()).clamp(0, 1)
+                img = (img.permute(1, 2, 0).numpy() * 255).astype(np.uint8)
+                img = np.array(frames_bf[t])
 
-            # print(mask.shape)
-            # print(img.shape)
-            # red overlay
-            overlay = img.copy()
-            overlay[mask == 1] = [255, 0, 0]
+                mask = preds[t:t+1]  # [1,1,h,w]
+                mask = F.interpolate(
+                    mask,
+                    size=(H_orig, W_orig),
+                    mode="nearest"
+                )[0, 0].cpu().numpy()
+                # mask = preds[t, 0].cpu().numpy()
 
-            blended = cv2.addWeighted(img, 0.6, overlay, 0.4, 0)
-            frames_to_write.append(blended)
+                # print(mask.shape)
+                # print(img.shape)
+                # red overlay
+                overlay = img.copy()
+                overlay[mask == 1] = [255, 0, 0]
+
+                blended = cv2.addWeighted(img, 0.6, overlay, 0.4, 0)
+
+                # save mask and overlay
+                name = f"{t+1:05d}"
+                mask_path = os.path.join(masks_new_path, f"{name}.png")
+
+                cv2.imwrite(mask_path, mask * 255)
+
+                if mask.mean() <= 0.1:
+                    overlay_path = os.path.join(mask_overlay_path, f"{name}.jpg")
+                    cv2.imwrite(overlay_path,cv2.cvtColor(blended, cv2.COLOR_RGB2BGR))
+
+                mask_path_to_write = mask_path.replace("/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames", "/data/nvme1/alyaalmsouti/Lung_Database_Point")
+                writer.writerow([video_name_id,False,mask_path_to_write,-1])
+
+                frames_to_write.append(blended)
 
 
         with imageio.get_writer(
