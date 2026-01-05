@@ -45,16 +45,18 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "segmentation", 
     "backbone":"resnet18",
+    "videos_used":"all_masks", # only_annotated, all_masks
 
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
     "mask_paths_csv":f'/home/alyaalmsouti/lungus_dataset/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
+    'splits_dir': f'{dataset_root_dir}/removed_healthy_for_unhealthy/5_fold/4_Classes/splits.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     # "n_splits" : 5,
     "img_size": 256,
     # training
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 32,
     "num_workers":2,
@@ -78,7 +80,7 @@ CFG: Dict[str, Any] = {
 WANDB_KEYS = [
     "backbone","backbone_learning_rate","batch_size","device",
     "epochs","freeze_backbone","label_smoothing", "learning_rate","momentum",
-    "nesterov","num_workers","optimizer","weight_decay"
+    "nesterov","num_workers","optimizer","weight_decay","videos_used"
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
@@ -308,6 +310,15 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
         fold_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}")
         Path(fold_dir).mkdir(parents=True, exist_ok=True)
 
+        # save current epoch metrics:
+        val_metrics_path = os.path.join(fold_dir, 'val.json')
+        train_metrics_path = os.path.join(fold_dir, 'train.json')
+
+        with open(val_metrics_path, "w") as f:
+            json.dump(best_val_metrics, f, indent=4)
+        with open(train_metrics_path, "w") as f:
+            json.dump(corresponding_train_metrics, f, indent=4)
+
         if is_best:
             best_path = os.path.join(fold_dir, "best.pt")
             torch.save(state, best_path)
@@ -365,6 +376,8 @@ def main():
 
     # get 5 cross fold information
     mask_paths_df = pd.read_csv(cfg["mask_paths_csv"])
+    if cfg['videos_used'] == 'only_annotated':
+        mask_paths_df = mask_paths_df[mask_paths_df['annotator']  != -1]
     mask_paths_df = mask_paths_df[mask_paths_df['valid']]
     mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
         "/data/nvme1/alyaalmsouti/Lung_Database_Point",
@@ -375,13 +388,7 @@ def main():
         r"/z(\d+)/", r"/Z\1/", regex=True
     )
     mask_paths_df["patient"] = mask_paths_df["patient_zone_id"].astype(str).str.split("_").str[0]
-
-    # split the patients for 5 cross fold validation:
-    gkf = GroupKFold(n_splits=5)
-    # indices for each row in the dataframe
-    all_idx = np.arange(len(mask_paths_df))
-    # groups = patient for each row
-    groups = mask_paths_df["patient"].values
+    patients = mask_paths_df["patient"].unique()
 
     # Saving config
     config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
@@ -390,11 +397,18 @@ def main():
         json.dump(cfg, f, indent=4)
     print(f"Config saved to {config_path}")
 
+    splits_csv = pd.read_csv(cfg['splits_dir'])
+    folds = len(splits_csv['split'].unique())
+    for fold in range(folds):
+    
+        # train_set_ids = mask_paths_df.iloc[train_idx]["patient"].unique().tolist()
+        # val_set_ids   = mask_paths_df.iloc[val_idx]["patient"].unique().tolist()
 
-    for fold, (train_idx, val_idx) in enumerate(gkf.split(all_idx, groups=groups), start=0):
-    # If your GroupedVideoDataset expects patient IDs:
-        train_set_ids = mask_paths_df.iloc[train_idx]["patient"].unique().tolist()
-        val_set_ids   = mask_paths_df.iloc[val_idx]["patient"].unique().tolist()
+        all_val_set_ids = splits_csv[splits_csv['split']==fold]['Patient_ID'].tolist()
+        val_set_ids = [idd for idd in all_val_set_ids if idd in patients]
+        all_train_set_ids = splits_csv[splits_csv['split']!=fold]['Patient_ID'].tolist()
+        train_set_ids = [idd for idd in all_train_set_ids if idd in patients]
+        print(len(val_set_ids), len(train_set_ids))
         train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name,cfg, device,resume_path, fold)
 
 
