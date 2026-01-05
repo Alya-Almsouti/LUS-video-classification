@@ -22,6 +22,7 @@ from timm.data.transforms import str_to_pil_interp
 import json
 # --- your modules ---
 from utils import *
+from utils import _metrics_from_preds
 from video_datasets.dataset import GroupedVideoDataset, collate_videos,FixedMixStratifiedBatchSampler
 from models.model_vit import HicoTransfromer 
 from models.model import Hico1DCNN
@@ -36,7 +37,6 @@ torch.autograd.set_detect_anomaly(True)
 from dotenv import load_dotenv
 load_dotenv()
 HPC = os.getenv("HPC")
-print("HPXL", type(HPC), HPC)
 state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
 
 save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
@@ -58,7 +58,7 @@ CFG: Dict[str, Any] = {
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_20251218_072156",
     # "resume_run_id":"1n4exk6s",
     # data
-    "hierarchical" : True, 
+    "hierarchical" : False, 
     "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "n_splits" : 5,
@@ -67,7 +67,7 @@ CFG: Dict[str, Any] = {
     "max_len" : 50,
     "extreme_aug" : False,
     # training
-    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 8,
     "equal_batches": True,
@@ -75,23 +75,23 @@ CFG: Dict[str, Any] = {
     "num_workers": 2,
     "learning_rate": 1e-5,
     "backbone_learning_rate": 5e-6,
-    "weight_decay": 0.005,
+    "weight_decay": 0.01,
     # "warmup_ratio": 0.1,     # 10% steps for warmup
     "freeze_backbone": 3, # 0 for dont freeze, 1 for freeze, 2 for Linear Probing, 3 linear probing then full finetuning, 4 linear probing and partial finetuning
-    "probing_epochs":3,
-    "average_and_concat" : False, 
+    "probing_epochs":5,
+    "average_and_concat" : True, 
     "seed": 42,
     "print_every": 50,
     "patience": 10,      
-    "optimizer": "sgd",   # or "sgd"
+    "optimizer": "adamw",   # or "sgd"
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
-    "label_smoothing":0.1,
+    "label_smoothing":0,
     "embedding_dim": 256,
     "nhead": 1,
     "num_layers": 1,        
     "dim_feedforward": 512,
-    "dropout": 0.25,
+    "dropout": 0.5,
     "p_proj_dropout":0,
     "p_cat_dropout" : 0,
     "add_new_dropout_layer" :0,
@@ -214,7 +214,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
     epoch_loss = total_loss / max(1, total_samples)
     epoch_loss_binary = total_loss_binary / max(1, total_samples)
     epoch_loss_subtype = total_loss_subtype / max(1, total_samples)
-    m = _metrics_from_preds(all_labels, all_preds)
+    m = _metrics_from_preds(all_labels, all_preds, cfg)
     return {
         "loss": epoch_loss,
         "loss_binary": epoch_loss_binary,
@@ -294,7 +294,7 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
     print('[IN VAL] predictions: ', [all_preds[i] for i in indices])
     print('[IN VAL] labels: ', [all_labels[i] for i in indices])
 
-    m = _metrics_from_preds(all_labels, all_preds)
+    m = _metrics_from_preds(all_labels, all_preds, cfg)
     return {
         "loss": epoch_loss,
         "loss_binary": epoch_loss_binary,
