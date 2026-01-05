@@ -54,7 +54,7 @@ CFG: Dict[str, Any] = {
     "project": "multitask", 
     "backbone":"resnet18",
     "video_aggregator": "linear",
-    "with_decoder_branch":True,
+    "with_decoder_branch":True,    "video_aggregator":"attention",
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
@@ -66,7 +66,7 @@ CFG: Dict[str, Any] = {
     "num_classes":4,
     "max_len" : 50,
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 4,
     "equal_batches": True,
@@ -77,7 +77,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.005,
     "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 
     "probing_epochs":3,
-    "average_and_concat" : True, 
+    "average_and_concat" : False, 
     "seed": 42,
     "print_every": 50,
     "patience": 10,      
@@ -85,7 +85,7 @@ CFG: Dict[str, Any] = {
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
     "label_smoothing":0.1,
-    "seg_loss_weight" : 2.5,
+    "seg_loss_weight" : 0,
     "embedding_dim": 256,
     "nhead": 1,
     "num_layers": 1,        
@@ -457,7 +457,8 @@ def main():
                             dim_feedforward=cfg["dim_feedforward"],
                             average_and_concat=cfg['average_and_concat'],
                             state_dict_path_dir=state_dict_path_dir,
-                            with_decoder_branch=cfg['with_decoder_branch'])
+                            with_decoder_branch=cfg['with_decoder_branch'],
+                            video_aggregator=cfg['video_aggregator'])
        
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
         

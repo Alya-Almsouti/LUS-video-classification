@@ -18,18 +18,20 @@ from video_datasets.mask_dataset import GroupedVideoDataset
 from utils import set_seed, count_trainable_params
 import torch.nn.functional as F
 from tqdm import tqdm 
+import shutil
 # --- minimal config (reuse values from your training script) ---
 CFG = {
     "splits_dir":"/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/5_Classes/splits.csv",
     "labels_dir": "/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/5_Classes/data_patient_zone_with_labels.csv",
-    "masks_csv_path": "/home/alyaalmsouti/lungus_dataset/all_masks_with_clean_marked.csv",
+    "masks_csv_path": "/home/alyaalmsouti/lungus_dataset/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv",
     "frames_root": "/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames",
     "img_size": 256,
     "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "batch_size": 32,
     "num_workers": 2,
     "backbone": "resnet18",
-    "state_dict_path": "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251230_171852/fold_3/best.pt",
+    # "state_dict_path": "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251230_171852/fold_3/best.pt",
+    "state_dict_path": "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251231_222423/fold_1/best.pt",
     "save_dir": "/home/alyaalmsouti/VideoWise/predictions",
     "threshold": 0.5,
     "seed": 42,
@@ -87,6 +89,11 @@ def main():
 
     labels_df = pd.read_csv(cfg["labels_dir"])
     masks_df = pd.read_csv(cfg["masks_csv_path"])
+    # df = masks_df.drop_duplicates()
+    # print(len(masks_df), len(df))
+    valid_ids = masks_df[masks_df['valid']]['patient_zone_id'].unique()
+    in_valid_ids = [idd for idd in masks_df['patient_zone_id'].unique() if idd not in valid_ids]
+
 
     model = smp.Unet(
         encoder_name=cfg.get("backbone", "resnet18"),
@@ -101,26 +108,31 @@ def main():
     model = load_checkpoint_to_model(model, cfg["state_dict_path"], device)
     model.eval()
 
-    samples = 250
-    start = 750
-    print('len label df:', len(labels_df))
-    labels_df_15 = labels_df[start:]
+    # samples = 250
+    # start = 750
+    # print('len label df:', len(labels_df))
+    # labels_df_15 = labels_df[start:]
+
     predictions_save_path = 'predictions/videos'
     os.makedirs(predictions_save_path, exist_ok = True)
+    # in_valid_ids_subset = in_valid_ids[:100]
+    for patient_zone_id in tqdm(in_valid_ids, total=len(in_valid_ids), desc = "Processing"):
+        frames_folder_path = os.path.join("/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames", *patient_zone_id.split('_'))
 
-    for _, row in tqdm(labels_df_15.iterrows(), total=len(labels_df_15), desc = "Processing"):
-        frames_folder_path= row.frames_path.replace("/l/users/alya.almsouti/Ultrasound/", "/home/alyaalmsouti/lungus_dataset/")
-        video_name_id = '_'.join(frames_folder_path.split('/')[5:])
-        if video_name_id in predicted_ids:
+        
+    # for _, row in tqdm(labels_df_15.iterrows(), total=len(labels_df_15), desc = "Processing"):
+    #     frames_folder_path= row.frames_path.replace("/l/users/alya.almsouti/Ultrasound/", "/home/alyaalmsouti/lungus_dataset/")
+    #     video_name_id = '_'.join(frames_folder_path.split('/')[5:])
+        if f'{patient_zone_id}.mp4' in predicted_ids:
             continue
 
         frame_paths = os.listdir(frames_folder_path)
         print(frames_folder_path)
         if 'masks' in frame_paths:
-            continue
+            shutil.rmtree(os.path.join(frames_folder_path, 'masks'))
 
         masks_new_path = os.path.join(frames_folder_path, 'masks')
-        mask_overlay_path = frames_folder_path.replace('Lung_Database_Frames', 'Lung_Database_Frames_Overlay')
+        mask_overlay_path = frames_folder_path.replace('Lung_Database_Frames', 'Lung_Database_Frames_Overlay_2')
 
 
         frame_paths = [f for f in frame_paths if f != "masks"]
@@ -138,7 +150,7 @@ def main():
             original_sizes = img.size[::-1]
             img = val_transforms(img)
             frames.append(img)
-        if len(frames) > 400:
+        if len(frames) > 500:
             continue
         frames_tensor = torch.stack(frames).to(device)
         with torch.no_grad():
@@ -146,8 +158,8 @@ def main():
             probs = torch.sigmoid(logits)
             preds = (probs > cfg["threshold"]).float()
             fg = probs > cfg["threshold"]
-            avg_conf = probs[fg].mean().item() if fg.any() else 0.0
-            video_name_id_with_conf = video_name_id + f"_{avg_conf:.3f}"
+            # avg_conf = probs[fg].mean().item() if fg.any() else 0.0
+            # video_name_id_with_conf = video_name_id + f"_{avg_conf:.3f}"
        
         T, _, H, W = preds.shape
         fps = 40  # change if needed
@@ -157,48 +169,44 @@ def main():
         H_orig, W_orig = original_sizes
         frames_to_write = []
 
-        with open(cfg["masks_csv_path"], "a", newline="") as f:
-            writer = csv.writer(f)
-            for t in range(T):
-                # original image (unnormalized)
-                img = denormalize(frames_tensor[t].cpu()).clamp(0, 1)
-                img = (img.permute(1, 2, 0).numpy() * 255).astype(np.uint8)
-                img = np.array(frames_bf[t])
+        # with open(cfg["masks_csv_path"], "a", newline="") as f:
+        #     writer = csv.writer(f)
+        for t in range(T):
+            # original image (unnormalized)
+            img = denormalize(frames_tensor[t].cpu()).clamp(0, 1)
+            img = (img.permute(1, 2, 0).numpy() * 255).astype(np.uint8)
+            img = np.array(frames_bf[t])
 
-                mask = preds[t:t+1]  # [1,1,h,w]
-                mask = F.interpolate(
-                    mask,
-                    size=(H_orig, W_orig),
-                    mode="nearest"
-                )[0, 0].cpu().numpy()
+            mask = preds[t:t+1]  # [1,1,h,w]
+            mask = F.interpolate(
+                mask,
+                size=(H_orig, W_orig),
+                mode="nearest"
+            )[0, 0].cpu().numpy()
                 # mask = preds[t, 0].cpu().numpy()
 
                 # print(mask.shape)
                 # print(img.shape)
                 # red overlay
-                overlay = img.copy()
-                overlay[mask == 1] = [255, 0, 0]
-
-                blended = cv2.addWeighted(img, 0.6, overlay, 0.4, 0)
+            overlay = img.copy()
+            overlay[mask == 1] = [255, 0, 0]
+            blended = cv2.addWeighted(img, 0.6, overlay, 0.4, 0)
 
                 # save mask and overlay
-                name = f"{t+1:05d}"
-                mask_path = os.path.join(masks_new_path, f"{name}.png")
+            name = f"{t+1:05d}"
+            mask_path = os.path.join(masks_new_path, f"{name}.png")
 
-                cv2.imwrite(mask_path, mask * 255)
+            cv2.imwrite(mask_path, mask * 255)
 
-                if mask.mean() <= 0.1:
-                    overlay_path = os.path.join(mask_overlay_path, f"{name}.jpg")
-                    cv2.imwrite(overlay_path,cv2.cvtColor(blended, cv2.COLOR_RGB2BGR))
+            if mask.mean() <= 0.1:
+                overlay_path = os.path.join(mask_overlay_path, f"{name}.jpg")
+                cv2.imwrite(overlay_path,cv2.cvtColor(blended, cv2.COLOR_RGB2BGR))
 
-                mask_path_to_write = mask_path.replace("/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames", "/data/nvme1/alyaalmsouti/Lung_Database_Point")
-                writer.writerow([video_name_id,False,mask_path_to_write,-1])
-
-                frames_to_write.append(blended)
+            frames_to_write.append(blended)
 
 
         with imageio.get_writer(
-            os.path.join(predictions_save_path, f'{video_name_id}.mp4'),
+            os.path.join(predictions_save_path, f'{patient_zone_id}.mp4'),
             format="ffmpeg",
             fps=fps,
             codec="libx264",
@@ -206,9 +214,9 @@ def main():
         ) as writer:
             for frame in frames_to_write:
                 writer.append_data(frame)
-        print(f"Saved video: {os.path.join(predictions_save_path, f'{video_name_id}.mp4')}")
+        print(f"Saved video: {os.path.join(predictions_save_path, f'{patient_zone_id}.mp4')}")
         # break
-
+# 
 
 
 if __name__ == "__main__":
