@@ -42,7 +42,8 @@ save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
 dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 
 if HPC == "True":
-    state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
+    # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
+    state_dict_path_dir = None
     save_dir="/l/users/alya.almsouti/checkpoints"
     dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
     print('inside')
@@ -63,7 +64,7 @@ CFG: Dict[str, Any] = {
     "num_classes":4,
     "max_len" : 50,
     # training
-    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 4,
     "equal_batches": True,
@@ -82,7 +83,7 @@ CFG: Dict[str, Any] = {
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
     "label_smoothing":0.1,
-    "seg_loss_weight" : 0,
+    "seg_loss_weight" : 1,
     "embedding_dim": 256,
     "nhead": 1,
     "num_layers": 1,        
