@@ -52,19 +52,19 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "multitask", 
     "backbone":"resnet18",
-
+    "video_aggregator":"attention",
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
-    "mask_paths_csv_path":f'{dataset_root_dir}all_masks_with_clean_marked.csv',
+    "mask_paths_csv_path":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv',
     "n_splits" : 5,
     "img_size": 256,
     "num_classes":4,
     "max_len" : 50,
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 4,
     "equal_batches": True,
@@ -75,7 +75,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.005,
     "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 
     "probing_epochs":3,
-    "average_and_concat" : True, 
+    "average_and_concat" : False, 
     "seed": 42,
     "print_every": 50,
     "patience": 10,      
@@ -83,7 +83,7 @@ CFG: Dict[str, Any] = {
     "momentum": 0.9,        # used by SGD
     "nesterov": True,   
     "label_smoothing":0.1,
-    "seg_loss_weight" : 1,
+    "seg_loss_weight" : 0,
     "embedding_dim": 256,
     "nhead": 1,
     "num_layers": 1,        
@@ -454,7 +454,8 @@ def main():
                             num_transformer_layers=cfg["num_layers"],
                             dim_feedforward=cfg["dim_feedforward"],
                             average_and_concat=cfg['average_and_concat'],
-                            state_dict_path_dir=state_dict_path_dir)
+                            state_dict_path_dir=state_dict_path_dir,
+                            video_aggregator=cfg['video_aggregator'])
        
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
         
