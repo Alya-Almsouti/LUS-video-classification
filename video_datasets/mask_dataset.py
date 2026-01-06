@@ -13,7 +13,7 @@ def get_points(mask):
     _, h, w = mask.shape
 
     if len(xs) == 0:
-        return [[-1, -1]], [-1]
+        return [[0, 0]], [0]
     center_x = xs.mean() 
     center_y = ys.mean()
 
@@ -28,7 +28,7 @@ def get_points(mask):
     return points, [1, 0, 0, 0]
 
 def collate_fn(batch):
-    imgs, masks, paths, pts = zip(*batch)
+    imgs, masks, paths, pts, pt_z_num_id = zip(*batch)
 
     points, labels = zip(*pts)
 
@@ -47,7 +47,7 @@ def collate_fn(batch):
         padding_value=-1
     )
 
-    return imgs, masks, paths, (points, labels)
+    return imgs, masks, paths, (points, labels), pt_z_num_id
 
 class GroupedVideoDataset(Dataset):
     def __init__(self, patients_list, mask_paths_csv,transform=None, get_points = False):
@@ -95,7 +95,7 @@ class GroupedVideoDataset(Dataset):
                 points = points_dict['points'], points_dict['labels']
             else:
                 points = get_points(np.array(mask))
-            return img, mask, mask_path, points
+            return img, mask, mask_path, points, pt_z_num_id
 
         return img, mask, mask_path
 

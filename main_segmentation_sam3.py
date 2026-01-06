@@ -65,7 +65,7 @@ CFG: Dict[str, Any] = {
     "img_size": 256,
     # training
     "device": "cuda:0" if torch.cuda.is_available() else "cpu",
-    "epochs": 10,
+    "epochs": 3,
     "batch_size": 2,
     "num_workers":2,
     "learning_rate": 1e-4,
@@ -127,11 +127,14 @@ def train_one_epoch(model,processor, loader, loss_fn, optimizer, scheduler, devi
         images = batch[0]
         masks  = batch[1].to(device, non_blocking=True)
         input_points, input_labels = batch[3]
-        valid = (input_labels != -1)                   
+        pt_z_num_ids = batch[4]
+        valid = (input_labels != -1)       
         input_points = [[p[v].tolist()] for p, v in zip(input_points, valid)] 
         input_labels = [[l[v].tolist()] for l, v in zip(input_labels, valid)]
-        inputs = processor(images=images, input_points=input_points, input_labels=input_labels, return_tensors="pt").to(device)
-        
+        try:
+            inputs = processor(images=images, input_points=input_points, input_labels=input_labels, return_tensors="pt").to(device)
+        except Exception as e:
+            print('error in ', pt_z_num_ids)
         optimizer.zero_grad(set_to_none=True)
         # forward through the model
         outputs = model(**inputs, multimask_output=False)
@@ -213,7 +216,7 @@ def validate_one_epoch(model,processor, loader, loss_fn, device, cfg):
         images = batch[0]
         masks  = batch[1].to(device, non_blocking=True)
         input_points, input_labels = batch[3]
-        valid = (input_labels != -1)                   
+        valid = (input_labels != -1)       
         input_points = [[p[v].tolist()] for p, v in zip(input_points, valid)] 
         input_labels = [[l[v].tolist()] for l, v in zip(input_labels, valid)]
         inputs = processor(images=images, input_points=input_points, input_labels=input_labels, return_tensors="pt").to(device)
