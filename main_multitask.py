@@ -272,6 +272,7 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
         images = batch[0].to(device, non_blocking=True)
         labels = batch[2].to(device, non_blocking=True)
         attn_mask = batch[3].to(device, non_blocking=True)
+        
         seg_masks = batch[5]
     
         seg_logits, logits = model(images, attn_mask)   # seg_logits: (B,T,1,H,W)  ; logits: (B, num_classes)
@@ -405,9 +406,11 @@ def main():
 
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
-    
-        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms, masks = True, masks_df=mask_paths_df)
-        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=val_transforms, masks= True, masks_df=mask_paths_df)
+
+        masks = False
+        if cfg['seg_loss_weight']: masks = True
+        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms, masks = masks, masks_df=mask_paths_df)
+        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=val_transforms, masks= masks, masks_df=mask_paths_df)
 
         print('Train and Val set sizes', len(train_set), len(val_set))
 
