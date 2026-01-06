@@ -43,7 +43,8 @@ dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 
 if HPC == "True":
     # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
-    state_dict_path_dir = None
+    # state_dict_path_dir = None
+    state_dict_path_dir = '/l/users/alya.almsouti/checkpoints/unet_pretrained/best.pt'
     save_dir="/l/users/alya.almsouti/checkpoints"
     dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
     print('inside')
@@ -52,13 +53,14 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "multitask", 
     "backbone":"resnet18",
-    "video_aggregator":"attention",
+    "video_aggregator": "linear",
+    "with_decoder_branch":True,    "video_aggregator":"attention",
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
-    "mask_paths_csv_path":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv',
+    "mask_paths_csv_path":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
     "n_splits" : 5,
     "img_size": 256,
     "num_classes":4,
@@ -458,6 +460,7 @@ def main():
                             dim_feedforward=cfg["dim_feedforward"],
                             average_and_concat=cfg['average_and_concat'],
                             state_dict_path_dir=state_dict_path_dir,
+                            with_decoder_branch=cfg['with_decoder_branch'],
                             video_aggregator=cfg['video_aggregator'])
        
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")

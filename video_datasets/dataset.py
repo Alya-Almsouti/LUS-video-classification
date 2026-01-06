@@ -47,8 +47,9 @@ class GroupedVideoDataset(Dataset):
         patient_zone_id, label = self.patient_vid_ids_with_labels[idx]
         patient_zone_id_splits =patient_zone_id.split("_")
         frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
-
-        valid_masks_number = self.masks_df[self.masks_df['patient_zone_id'] == patient_zone_id]['mask_number'].tolist()
+        
+        if self.masks:
+            valid_masks_number = self.masks_df[self.masks_df['patient_zone_id'] == patient_zone_id]['mask_number'].tolist()
 
         frame_paths, _ = self.get_gaussian_distributed_frames([path for path in os.listdir(frames_folder) if path != 'masks'])
 
