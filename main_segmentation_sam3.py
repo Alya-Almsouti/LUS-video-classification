@@ -6,6 +6,7 @@ from typing import Dict, Any
 import torch
 import torch.nn as nn
 import torch.optim as optim
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 import wandb
@@ -17,8 +18,17 @@ from timm.data.transforms import str_to_pil_interp
 import json
 # --- your modules ---
 from utils import *
-from video_datasets.mask_dataset import GroupedVideoDataset
+from video_datasets.mask_dataset import GroupedVideoDataset, collate_fn
 import segmentation_models_pytorch as smp
+import random
+# for sam3
+from transformers import Sam3TrackerProcessor, Sam3TrackerModel
+from accelerate import Accelerator
+import torch
+from PIL import Image
+import requests
+from peft import LoraConfig, get_peft_model
+
 # =========================
 # Config
 # =========================
@@ -42,7 +52,8 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "segmentation", 
     "backbone":"resnet18",
-    "videos_used":"all_masks", # only_annotated, all_masks
+    "videos_used":"only_annotated", # only_annotated, all_masks
+    "model":"sam3", 
 
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
@@ -53,11 +64,11 @@ CFG: Dict[str, Any] = {
     # "n_splits" : 5,
     "img_size": 256,
     # training
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
-    "epochs": 100,
-    "batch_size": 32,
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    "epochs": 10,
+    "batch_size": 2,
     "num_workers":2,
-    "learning_rate": 1e-5,
+    "learning_rate": 1e-4,
     "backbone_learning_rate": 1e-5,
     "weight_decay": 0.005,
     "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze
@@ -104,7 +115,7 @@ def dice_score(preds, targets, eps=1e-7):
 # =========================
 # Train / Val loops
 # =========================
-def train_one_epoch(model, loader, loss_fn, optimizer, scheduler, device, cfg):
+def train_one_epoch(model,processor, loader, loss_fn, optimizer, scheduler, device, cfg, epoch):
     model.train()
     total_loss = 0.0
     total_dice = 0.0
@@ -112,13 +123,54 @@ def train_one_epoch(model, loader, loss_fn, optimizer, scheduler, device, cfg):
 
     pbar = tqdm(loader, desc="Train", leave=False)
     for step, batch in enumerate(pbar, 1):
-        images = batch[0].to(device, non_blocking=True)     # [B,3,H,W]
-        masks  = batch[1].to(device, non_blocking=True)     # [B,1,H,W]
-
+        # prep inputs
+        images = batch[0]
+        masks  = batch[1].to(device, non_blocking=True)
+        input_points, input_labels = batch[3]
+        valid = (input_labels != -1)                   
+        input_points = [[p[v].tolist()] for p, v in zip(input_points, valid)] 
+        input_labels = [[l[v].tolist()] for l, v in zip(input_labels, valid)]
+        inputs = processor(images=images, input_points=input_points, input_labels=input_labels, return_tensors="pt").to(device)
+        
         optimizer.zero_grad(set_to_none=True)
+        # forward through the model
+        outputs = model(**inputs, multimask_output=False)
+        # logits
+        pred_logits = outputs.pred_masks[:, 0, 0]          # -> [B, H, W]
+        pred_logits = pred_logits.unsqueeze(1) 
+        # mask
+        all_masks = processor.post_process_masks(outputs.pred_masks.cpu(), inputs["original_sizes"])
+        pred_bin = torch.stack([m[0] for m in all_masks], dim=0).unsqueeze(1).float()  # [B,1,H,W]
 
-        logits = model(images)
-        loss = loss_fn(logits, masks)
+        # calc loss
+        gt_masks = F.interpolate(masks.float(), size=pred_logits.shape[-2:], mode="nearest")
+        loss = loss_fn(pred_logits, gt_masks)
+        
+        if random.random() < 0.02:  # ~2% of batches
+            os.makedirs("vis", exist_ok=True)
+
+            # pred mask at image resolution
+            pred_bin_vis = (torch.sigmoid(pred_logits) > 0.5).float()
+            pred_vis = F.interpolate(pred_bin_vis, size=images.shape[-2:], mode="nearest")
+
+            # take first sample in batch
+            img = images[0].detach().cpu()
+            mask = pred_vis[0, 0].detach().cpu()
+
+            # denormalize ImageNet
+            mean = torch.tensor(IMAGENET_DEFAULT_MEAN).view(3,1,1)
+            std  = torch.tensor(IMAGENET_DEFAULT_STD).view(3,1,1)
+            img = (img * std + mean).clamp(0,1)
+
+            # overlay (red)
+            img = img.permute(1,2,0).numpy()
+            mask = mask.numpy() > 0.5
+            img[mask] = img[mask] * 0.6 + np.array([1.0, 0.0, 0.0]) * 0.4
+
+            from PIL import Image
+            Image.fromarray((img * 255).astype("uint8")).save(
+                f"vis/train_e{epoch:03d}_s{step:06d}.png"
+            )
 
         loss.backward()
         optimizer.step()
@@ -127,9 +179,9 @@ def train_one_epoch(model, loader, loss_fn, optimizer, scheduler, device, cfg):
         total_loss += loss.item() * bs
         total_samples += bs
 
-        probs = torch.sigmoid(logits)
-        preds = (probs > 0.5).float()
-        batch_dice = dice_score(preds, masks).item()
+        # calc dice
+        gt = masks.detach().float().cpu()
+        batch_dice = dice_score(pred_bin, gt)
 
         total_dice += batch_dice * bs
 
@@ -149,7 +201,7 @@ def train_one_epoch(model, loader, loss_fn, optimizer, scheduler, device, cfg):
     }
 
 @torch.no_grad()
-def validate_one_epoch(model, loader, loss_fn, device, cfg):
+def validate_one_epoch(model,processor, loader, loss_fn, device, cfg):
     model.eval()
     total_loss = 0.0
     total_dice = 0.0
@@ -157,19 +209,35 @@ def validate_one_epoch(model, loader, loss_fn, device, cfg):
 
     pbar = tqdm(loader, desc="Val", leave=False)
     for batch in pbar:
-        images = batch[0].to(device, non_blocking=True)
+        # prep inputs
+        images = batch[0]
         masks  = batch[1].to(device, non_blocking=True)
+        input_points, input_labels = batch[3]
+        valid = (input_labels != -1)                   
+        input_points = [[p[v].tolist()] for p, v in zip(input_points, valid)] 
+        input_labels = [[l[v].tolist()] for l, v in zip(input_labels, valid)]
+        inputs = processor(images=images, input_points=input_points, input_labels=input_labels, return_tensors="pt").to(device)
 
-        logits = model(images)
-        loss = loss_fn(logits, masks)
+        # forward through the model
+        outputs = model(**inputs, multimask_output=False)
+        # logits
+        pred_logits = outputs.pred_masks[:, 0, 0]          # -> [B, H, W]
+        pred_logits = pred_logits.unsqueeze(1) 
+        # mask
+        all_masks = processor.post_process_masks(outputs.pred_masks.cpu(), inputs["original_sizes"])
+        pred_bin = torch.stack([m[0] for m in all_masks], dim=0).unsqueeze(1).float()  # [B,1,H,W]
+
+        # calc loss
+        gt_masks = F.interpolate(masks.float(), size=pred_logits.shape[-2:], mode="nearest")
+        loss = loss_fn(pred_logits, gt_masks)
 
         bs = images.size(0)
         total_loss += loss.item() * bs
         total_samples += bs
 
-        probs = torch.sigmoid(logits)
-        preds = (probs > 0.5).float()
-        batch_dice = dice_score(preds, masks).item()
+        # calc dice
+        gt = masks.detach().float().cpu()
+        batch_dice = dice_score(pred_bin, gt)
 
         total_dice += batch_dice * bs
 
@@ -186,8 +254,8 @@ best_val_metrics, corresponding_train_metrics = {}, {}
 def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name, cfg, device,resume_path, fold):
 
     
-    train_set = GroupedVideoDataset(train_set_ids,mask_paths_df, transform=train_transforms)
-    val_set = GroupedVideoDataset(val_set_ids,mask_paths_df, transform=val_transforms)
+    train_set = GroupedVideoDataset(train_set_ids,mask_paths_df, transform=train_transforms,get_points=True)
+    val_set = GroupedVideoDataset(val_set_ids,mask_paths_df, transform=val_transforms, get_points=True)
     print("In FOLD ", fold)
     print('Train and Val set sizes', len(train_set), len(val_set))
 
@@ -198,6 +266,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
             num_workers=cfg["num_workers"],
             pin_memory=True,
             drop_last=False,
+            collate_fn = collate_fn 
     )
     val_loader = DataLoader(
         val_set,
@@ -206,17 +275,19 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
         num_workers=cfg["num_workers"],
         pin_memory=True,
         drop_last=False,
+        collate_fn = collate_fn 
     )
     
-
-    model = smp.Unet(
-        encoder_name=cfg.get("backbone", "resnet18"),
-        encoder_weights="imagenet",
-        in_channels=3,
-        classes=1,
-        activation=None,
+    
+    model = Sam3TrackerModel.from_pretrained("facebook/sam3").to(device)
+    peft_config = LoraConfig(
+        r=4,
+        lora_alpha=16,
+        target_modules=["q_proj", "v_proj"]  # optionally indicate target modules
     )
-
+    model = get_peft_model(model, peft_config)
+    model.print_trainable_parameters()
+    processor = Sam3TrackerProcessor.from_pretrained("facebook/sam3")
     
     print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
     
@@ -231,7 +302,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer,
         T_max=cfg["epochs"],
-        eta_min=cfg["learning_rate"] * 0.1,)
+        eta_min=cfg["learning_rate"] * 0.75,)
     # --- wandb init ---
     if cfg["use_wandb"]:
         if resume_path:
@@ -247,20 +318,13 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
     best_f1 = float("-inf")
     history = {"train_loss": [], "train_dice": [], "val_loss": [], "val_dice": []}
     epochs_no_improve = 0
-    # if resume_path:
-    #     model.load_state_dict(ckpt["model_state"], strict=False)
-    #     optimizer.load_state_dict(ckpt["optimizer_state"])
-    #     scheduler.load_state_dict(ckpt["scheduler_state"])
-    #     start_epoch = ckpt.get("epoch", 0)
-    #     history = ckpt.get("history", history)
-    #     best_f1 = max(best_f1, max(history.get("val_f1", [-float("inf")])))
-    #     resume_path = None
+
     for epoch in range(start_epoch + 1, cfg["epochs"] + 1):
         print(f"\nEpoch {epoch}/{cfg['epochs']} (lr={optimizer.param_groups[0]['lr']:.2e})")
         start = time.time()
 
-        train_metrics = train_one_epoch(model, train_loader, segmentation_loss_fn, optimizer, scheduler, device, cfg)
-        val_metrics = validate_one_epoch(model, val_loader, segmentation_loss_fn, device, cfg)
+        train_metrics = train_one_epoch(model,processor, train_loader, segmentation_loss_fn, optimizer, scheduler, device, cfg, epoch)
+        val_metrics = validate_one_epoch(model, processor,val_loader, segmentation_loss_fn, device, cfg)
 
 
         history["train_loss"].append(train_metrics['loss'])
@@ -300,9 +364,6 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
             print("✓ New best model!")
         else:
             epochs_no_improve += 1
-        epoch_pass = None
-        if HPC == 'True' and epoch in [1, 5, 10, 30]:
-            epoch_pass = epoch
 
         fold_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}")
         Path(fold_dir).mkdir(parents=True, exist_ok=True)
@@ -318,10 +379,10 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
 
         if is_best:
             best_path = os.path.join(fold_dir, "best.pt")
-            torch.save(state, best_path)
+            model.save_pretrained(best_path)
             
         last_path = os.path.join(fold_dir, "last.pt")
-        torch.save(state, last_path)
+        model.save_pretrained(last_path)
         # early stopping
         if epochs_no_improve >= cfg["patience"]:
             print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
@@ -405,7 +466,7 @@ def main():
         val_set_ids = [idd for idd in all_val_set_ids if idd in patients]
         all_train_set_ids = splits_csv[splits_csv['split']!=fold]['Patient_ID'].tolist()
         train_set_ids = [idd for idd in all_train_set_ids if idd in patients]
-        print(len(val_set_ids), len(train_set_ids))
+        # print(len(val_set_ids), len(train_set_ids))
         train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name,cfg, device,resume_path, fold)
 
 

@@ -5,3 +5,5 @@ hierarchical_results/
 .env
 predictions/
 pato_ask/
+transformers/
+vis/
