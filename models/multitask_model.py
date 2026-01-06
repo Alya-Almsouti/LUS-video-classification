@@ -6,7 +6,7 @@ import segmentation_models_pytorch as smp
 class YNetVideoModel(nn.Module):
     def __init__(self, feat_dim=256, num_seg_classes=1, num_classes=4,
                  encoder_name="resnet18", encoder_weights="imagenet",
-                 nhead=8, num_transformer_layers=2, dim_feedforward=512, in_ch=3, average_and_concat=False, freeze_backbone=0,state_dict_path_dir=None, with_decoder_branch = False, video_aggregator='transformer'):
+                 nhead=8, num_transformer_layers=2, dim_feedforward=512, in_ch=3, average_and_concat=False, freeze_backbone=0,state_dict_path=None, with_decoder_branch = False, video_aggregator='transformer'):
         super().__init__()
         self.average_and_concat = average_and_concat
         # pretrained SMP Unet
@@ -16,8 +16,8 @@ class YNetVideoModel(nn.Module):
             in_channels=in_ch,
             classes=num_seg_classes,
         )
-        if state_dict_path_dir:
-            ckpt = torch.load(state_dict_path_dir)
+        if state_dict_path:
+            ckpt = torch.load(state_dict_path, map_location = 'cpu')
             self.seg_model.load_state_dict(ckpt["model_state"])
             print("LOADED BACKBONE")
 
@@ -64,6 +64,9 @@ class YNetVideoModel(nn.Module):
         if freeze_backbone != 0:
             for p in self.seg_model.parameters():
                     p.requires_grad = False
+        
+        if freeze_backbone in [2, 3, 4]:
+            self.linear_probe_layer = nn.Linear(embedding_dim, embedding_dim)
         
 
     def forward(self, videos, padding_mask):

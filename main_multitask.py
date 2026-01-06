@@ -44,9 +44,9 @@ dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 if HPC == "True":
     # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     # state_dict_path_dir = None
-    state_dict_path_dir = '/l/users/alya.almsouti/checkpoints/unet_pretrained/best.pt'
+    # state_dict_path_dir = '/l/users/alya.almsouti/checkpoints/unet_pretrained/best.pt'
     save_dir="/l/users/alya.almsouti/checkpoints"
-    dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
+    dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
     print('inside')
 
 CFG: Dict[str, Any] = {
@@ -54,19 +54,21 @@ CFG: Dict[str, Any] = {
     "project": "multitask", 
     "backbone":"resnet18",
     "video_aggregator": "linear",
-    "with_decoder_branch":True,    "video_aggregator":"attention",
+    "with_decoder_branch":True,    
+    "video_aggregator":"transformer",
+    "pretrained_unet_folder_path":"/l/users/alya.almsouti/checkpoints/unet_20260105_142223",
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
-    "mask_paths_csv_path":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
+    "mask_paths_csv_path":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv',
     "n_splits" : 5,
     "img_size": 256,
     "num_classes":4,
     "max_len" : 50,
     # training
-    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 4,
     "equal_batches": True,
@@ -91,7 +93,6 @@ CFG: Dict[str, Any] = {
     "num_layers": 1,        
     "dim_feedforward": 512,
     "dropout": 0.25,
-    "state_dict_path": state_dict_path_dir,
     "save_dir": save_dir,
 }
 
@@ -100,7 +101,7 @@ WANDB_KEYS = [
     "average_and_concat","backbone","backbone_learning_rate","batch_size","device", "dim_feedforward","dropout",
     "embedding_dim","epochs","equal_batches","freeze_backbone","label_smoothing", "learning_rate","max_len","momentum",
     "nesterov","nhead","num_classes","num_layers","num_workers","optimizer""probing_epochs","seg_loss_weight", "splits_dir",
-    "target_per_epoch","weight_decay"
+    "target_per_epoch","video_aggregator", "weight_decay"
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
@@ -449,6 +450,7 @@ def main():
         )
         
         # model
+        pretrained_model_state_path = f"{cfg['pretrained_unet_folder_path']}/fold_{fold}/best.pt"
         model = YNetVideoModel(feat_dim=cfg['embedding_dim'], 
                             num_classes=cfg["num_classes"],
                             encoder_name=cfg['backbone'],
@@ -456,7 +458,7 @@ def main():
                             num_transformer_layers=cfg["num_layers"],
                             dim_feedforward=cfg["dim_feedforward"],
                             average_and_concat=cfg['average_and_concat'],
-                            state_dict_path_dir=state_dict_path_dir,
+                            state_dict_path=pretrained_model_state_path,
                             with_decoder_branch=cfg['with_decoder_branch'],
                             video_aggregator=cfg['video_aggregator'])
        
