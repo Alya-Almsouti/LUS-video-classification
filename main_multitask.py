@@ -1,633 +1,328 @@
 import os
+import re
+import json
 import time
-import random
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any
 
-import torch, gc
-import torch.nn as nn
-import torch.optim as optim
-from torch.utils.data import DataLoader
-from tqdm import tqdm
-import matplotlib.pyplot as plt
-import wandb
-from sklearn.utils.class_weight import compute_class_weight
 import numpy as np
 import pandas as pd
+import torch
+import torch.nn as nn
 import torchvision.transforms.v2 as T
-import re
-from datetime import datetime
+import wandb
+
+from dotenv import load_dotenv
+from sklearn.utils.class_weight import compute_class_weight
 from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
-import json
-# --- your modules ---
-from utils import *
-from video_datasets.dataset import GroupedVideoDataset, collate_videos,FixedMixStratifiedBatchSampler
+
+from video_datasets.dataset import GroupedVideoDataset
 from models.multitask_model import YNetVideoModel
-import torch.nn.functional as F
-from utils import _metrics_from_preds
-import segmentation_models_pytorch as smp
+
+from utils.core import set_seed, count_trainable_params, save_checkpoint, save_stats_on_val_train_metrics
+from utils.train import train_one_epoch, validate_one_epoch, build_loaders, configure_mask_df, build_optimizer, build_scheduler
+
+
 # =========================
 # Config
 # =========================
 torch.autograd.set_detect_anomaly(True)
 
-from dotenv import load_dotenv
 load_dotenv()
 HPC = os.getenv("HPC")
-print("HPC?", type(HPC), HPC)
-# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251226_084112/best.pt"
+
 state_dict_path_dir = None
-save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
-dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
+save_dir = "/home/alyaalmsouti/VideoWise/checkpoints"
+dataset_root_dir = "/home/alyaalmsouti/lungus_dataset/"
 
 if HPC == "True":
-    # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
-    # state_dict_path_dir = None
-    # state_dict_path_dir = '/l/users/alya.almsouti/checkpoints/unet_pretrained/best.pt'
-    save_dir="/l/users/alya.almsouti/checkpoints"
-    dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
-    print('inside')
+    save_dir = "/l/users/alya.almsouti/checkpoints"
+    dataset_root_dir = "/l/users/alya.almsouti/lungus_dataset/"
+    print("inside")
 
 CFG: Dict[str, Any] = {
-    "use_wandb": True,
-    "project": "multitask", 
-    "backbone":"resnet18",
-    "video_aggregator": "linear",
-    "with_decoder_branch":True,    
-    "video_aggregator":"transformer",
-    "pretrained_unet_folder_path":"/l/users/alya.almsouti/checkpoints/unet_20260105_142223",
-    # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
-    # "resume_run_id":"9d9kav14",
-    # data
-    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
-    "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
-    "mask_paths_csv_path":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv',
-    "n_splits" : 5,
+    "use_wandb": False,
+    "project": "multitask",
+
+    "backbone": "resnet18",
+    "video_aggregator": "attention",
+    "with_decoder_branch": False,
+    "average_and_concat": False,
+    "seg_loss_weight": 1,
+    "note": "removed frame projection for attention after encoder",
+
+    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes",
+    "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
+    "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
+    "n_splits": 5,
     "img_size": 256,
-    "num_classes":4,
-    "max_len" : 50,
-    # training
+    "num_classes": 4,
+    "max_len": 50,
+
     "device": "cuda" if torch.cuda.is_available() else "cpu",
-    "epochs": 100,
+    "epochs": 1,
     "batch_size": 4,
     "equal_batches": True,
-    "target_per_epoch": 100,  
+    "target_per_epoch": 100,
     "num_workers": 2,
+
     "learning_rate": 1e-5,
     "backbone_learning_rate": 1e-5,
+    "freeze_backbone": 0,
     "weight_decay": 0.005,
-    "freeze_backbone": 0, # 0 for dont freeze, 1 for freeze, 
-    "probing_epochs":3,
-    "average_and_concat" : False, 
+    "probing_epochs": 3,
+    "label_smoothing": 0.1,
+    
     "seed": 42,
-    "print_every": 50,
-    "patience": 10,      
-    "optimizer": "adamw",   # or "sgd"
-    "momentum": 0.9,        # used by SGD
-    "nesterov": True,   
-    "label_smoothing":0.1,
-    "seg_loss_weight" : 0,
+    "patience": 10,
+    "optimizer": "adamw",
+    "momentum": 0.9,
+    "nesterov": True,
+
     "embedding_dim": 256,
     "nhead": 1,
-    "num_layers": 1,        
+    "num_layers": 1,
     "dim_feedforward": 512,
     "dropout": 0.25,
+
     "save_dir": save_dir,
 }
 
-
 WANDB_KEYS = [
-    "average_and_concat","backbone","backbone_learning_rate","batch_size","device", "dim_feedforward","dropout",
-    "embedding_dim","epochs","equal_batches","freeze_backbone","label_smoothing", "learning_rate","max_len","momentum",
-    "nesterov","nhead","num_classes","num_layers","num_workers","optimizer""probing_epochs","seg_loss_weight", "splits_dir",
-    "target_per_epoch","video_aggregator", "weight_decay"
+    "average_and_concat", "backbone", "backbone_learning_rate", "batch_size", "device",
+    "dim_feedforward", "dropout", "embedding_dim", "epochs", "equal_batches",
+    "freeze_backbone", "label_smoothing", "learning_rate", "max_len", "momentum",
+    "nesterov", "nhead", "num_classes", "num_layers", "num_workers",
+    "optimizer", "probing_epochs", "seg_loss_weight", "splits_dir",
+    "target_per_epoch", "video_aggregator", "weight_decay", "with_decoder_branch",
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
-bce_loss = nn.BCEWithLogitsLoss()
-dice_loss = smp.losses.DiceLoss(mode="binary", from_logits=True)
 
-def segmentation_loss_fn(logits, masks):
-    # logits: [B,1,H,W]
-    # masks:  [B,1,H,W] float {0,1}
-    return 0.5 * bce_loss(logits, masks) + 0.5 * dice_loss(logits, masks)
-
-def dice_score(preds, targets, eps=1e-7):
-    # preds, targets: [B,1,H,W] binary {0,1}
-    preds = preds.view(preds.size(0), -1)
-    targets = targets.view(targets.size(0), -1)
-
-    intersection = (preds * targets).sum(dim=1)
-    union = preds.sum(dim=1) + targets.sum(dim=1)
-
-    dice = (2 * intersection + eps) / (union + eps)
-    return dice.mean()
-
-def segmentation_loss_skip_empty(seg_logits, seg_target):
-    """
-    Binary Dice loss computed only on frames whose GT mask has any positive pixel.
-    Args:
-      seg_logits: Tensor, shape (B, T, 1, H, W)
-      seg_target: Tensor, shape (B, T, H, W) or (B, T, 1, H, W)  (0/1)
-
-    Returns:
-      seg_loss: scalar Tensor (requires_grad if computed from preds)
-      dice_score: dice score 
-      n_selected: int, number of frames used in the loss
-    """
-    # normalize shapes -> (B*T, 1, H, W)
-
-    B, T = seg_logits.shape[0], seg_logits.shape[1]
+# =========================
+# Fold training
+# =========================
+def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transforms, labels_df, cfg, device, run_name, exp_name, resume_path, best_val_metrics, corresponding_train_metrics, ckpt=None,):
     
-    pred_flat = seg_logits.reshape(B*T, seg_logits.shape[2], seg_logits.shape[3], seg_logits.shape[4])
-    tgt_flat  = seg_target.reshape(B*T, seg_target.shape[2], seg_target.shape[3], seg_target.shape[4])
+    # Dataset Loading
+    train_ids = splits_df[splits_df["split"] != fold]["Patient_ID"].tolist()
+    val_ids = splits_df[splits_df["split"] == fold]["Patient_ID"].tolist()
 
+    masks = bool(cfg["seg_loss_weight"])
+    print('REMOVE HERE')
+    masks = True
+    train_set = GroupedVideoDataset(cfg["frames_root"], train_ids, labels_df, cfg["max_len"], cfg["num_classes"],transform=train_transforms, masks=masks, masks_df=mask_paths_df)
+    val_set = GroupedVideoDataset(cfg["frames_root"], val_ids, labels_df, cfg["max_len"], cfg["num_classes"],transform=val_transforms, masks=masks, masks_df=mask_paths_df)
 
-    device = pred_flat.device
+    print("Train and Val set sizes", len(train_set), len(val_set))
 
-    # detect frames with any positive pixel (valid frames)
-    has_foreground = tgt_flat.view(B * T, -1).sum(dim=1) > 0
-    n_selected = int(has_foreground.sum().item())
+    train_loader, val_loader = build_loaders(train_set, val_set, cfg)
 
-    if n_selected == 0:
-        return torch.tensor(0.0, device=device, requires_grad=True), 0, 0
+    pretrained_model_state_path = None
+    if "pretrained_unet_folder_path" in cfg:
+        pretrained_model_state_path = f"{cfg['pretrained_unet_folder_path']}/fold_{fold}/best.pt"
 
-    pred_sel = pred_flat[has_foreground]          # (N_sel,1,H,W)
-    tgt_sel = tgt_flat[has_foreground].float()    # (N_sel,1,H,W)
-    tgt_sel = tgt_sel.to(device)
+    # Model Loading
+    model = YNetVideoModel(
+        feat_dim=cfg["embedding_dim"],
+        num_classes=cfg["num_classes"],
+        encoder_name=cfg["backbone"],
+        nhead=cfg["nhead"],
+        num_transformer_layers=cfg["num_layers"],
+        dim_feedforward=cfg["dim_feedforward"],
+        average_and_concat=cfg["average_and_concat"],
+        state_dict_path=pretrained_model_state_path,
+        with_decoder_branch=cfg["with_decoder_branch"],
+        video_aggregator=cfg["video_aggregator"],
+        use_masks=masks
+    ).to(device)
 
-    # Dice + Bce
-    seg_loss = segmentation_loss_fn(pred_sel, tgt_sel)
+    print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
-    # Dice score for the masks
-    probs_sel = torch.sigmoid(pred_sel)
-    preds_sel = (probs_sel > 0.5).float()
-    batch_dice = dice_score(preds_sel, tgt_sel).item()
+    # loss
+    if not cfg["equal_batches"]:
+        labels = train_set.labels
+        present_classes = np.unique(labels)
+        cw_present = compute_class_weight("balanced", classes=present_classes, y=np.array(labels))
+        full_weights = np.zeros(cfg["num_classes"], dtype=np.float32)
+        full_weights[present_classes] = cw_present.astype(np.float32)
+        weight_tensor = torch.tensor(full_weights, dtype=torch.float32, device=device)
+        criterion = nn.CrossEntropyLoss(weight=weight_tensor, label_smoothing=cfg["label_smoothing"])
+        print("Computed class weights:", full_weights.tolist())
+    else:
+        criterion = nn.CrossEntropyLoss()
 
-    return seg_loss, n_selected, batch_dice
+    val_criterion = nn.CrossEntropyLoss()
 
-# =========================
-# Train / Val loops
-# =========================
-def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg):
-    model.train()
-    total_loss = 0.0
+    # optimizer & scheduler
+    optimizer = build_optimizer(model, cfg)
+    scheduler = build_scheduler(optimizer, cfg)
 
-    total_loss_segmentation = 0.0
-    total_loss_classification = 0.0
+    # wandb
+    if cfg["use_wandb"]:
+        if resume_path:
+            wandb.init(project=cfg["project"], entity="alya-almsouti-mbzuai", id=cfg["resume_run_id"], resume="must")
+        else:
+            wandb_cfg["fold"] = fold
+            wandb.init(project=cfg["project"], entity="alya-almsouti-mbzuai", name=run_name, config=wandb_cfg)
+        wandb.define_metric("epoch")
+        wandb.define_metric("train/*", step_metric="epoch")
+        wandb.define_metric("val/*", step_metric="epoch")
 
-    total_samples = 0
-    total_samples_seg = 0
+    start_epoch = 0
+    best_f1 = float("-inf")
+    history = {"train_loss": [], "train_f1": [], "val_loss": [], "val_f1": []}
+    epochs_no_improve = 0
 
-    all_preds, all_labels = [], []
-    total_dice_score = 0
-    pbar = tqdm(loader, desc="Train", leave=False)
-    for step, batch in enumerate(pbar, 1):
-        images = batch[0].to(device, non_blocking=True)
-        labels = batch[2].to(device, non_blocking=True)
-        attn_mask = batch[3].to(device, non_blocking=True)
-        seg_masks = batch[5]
+    if ckpt is not None:
+        model.load_state_dict(ckpt["model_state"], strict=False)
+        optimizer.load_state_dict(ckpt["optimizer_state"])
+        scheduler.load_state_dict(ckpt["scheduler_state"])
+        start_epoch = ckpt.get("epoch", 0)
+        history = ckpt.get("history", history)
+        best_f1 = max(best_f1, max(history.get("val_f1", [-float("inf")])))
+        resume_path = None
 
-        assert torch.isfinite(images).all(), "NaN/Inf in images"
-        assert torch.isfinite(attn_mask).all(), "NaN/Inf in attn_mask"
-        assert labels.dtype == torch.long
-        assert 0 <= labels.min() and labels.max() < cfg["num_classes"]
+    for epoch in range(start_epoch + 1, cfg["epochs"] + 1):
+        print(f"\nEpoch {epoch}/{cfg['epochs']} (lr={optimizer.param_groups[0]['lr']:.2e})")
+        t0 = time.time()
 
-        optimizer.zero_grad(set_to_none=True)
+        train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, scheduler, device, cfg)
+        val_metrics = validate_one_epoch(model, val_loader, val_criterion, device, cfg)
 
-        seg_logits, logits = model(images, attn_mask)   # seg_logits: (B,T,1,H,W)  ; logits: (B, num_classes)
-        cls_loss = criterion(logits, labels)
-        seg_loss, n_selected, dice_score = segmentation_loss_skip_empty(seg_logits, seg_masks)
+        history["train_loss"].append(train_metrics["loss"])
+        history["train_f1"].append(train_metrics["f1_macro"])
+        history["val_loss"].append(val_metrics["loss"])
+        history["val_f1"].append(val_metrics["f1_macro"])
 
-        loss = cls_loss + cfg['seg_loss_weight'] * seg_loss
+        elapsed = (time.time() - t0) / 60
+        print(
+            f"Epoch {epoch} | {elapsed:.1f}m | "
+            f"train: loss {train_metrics['loss']:.4f}, f1 {train_metrics['f1_macro']:.4f} | "
+            f"val: loss {val_metrics['loss']:.4f}, f1 {val_metrics['f1_macro']:.4f}"
+        )
 
-
-        if not torch.isfinite(loss):
-            print("Non-finite loss! Check class weights and logits distribution.")
-            raise SystemExit
-        
-        # backwards
-        loss.backward()
-        # torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        optimizer.step()
-
-         # bookkeeping
-        bs = labels.size(0)
-        total_loss += loss.item() * bs
-        total_loss_classification += cls_loss.item() * bs
-        total_loss_segmentation += seg_loss.item() * n_selected
-        total_dice_score += dice_score * n_selected
-        total_samples += bs
-        total_samples_seg += n_selected
-
-        preds = logits.argmax(dim=1)
-        all_preds.extend(preds.detach().cpu().tolist())
-        all_labels.extend(labels.detach().cpu().tolist())
-
-        if step % cfg["print_every"] == 0:
-            pbar.set_postfix({
-                "loss": f"{total_loss/total_samples:.4f}",
-                "lr": f"{optimizer.param_groups[0]['lr']:.2e}",
+        if cfg["use_wandb"]:
+            wandb.log({
+                "epoch": epoch,
+                **{f"train/{k}": v for k, v in train_metrics.items() if k not in ["confusion_matrix", "confusion_matrix_norm"]},
+                **{f"val/{k}": v for k, v in val_metrics.items() if k not in ["confusion_matrix", "confusion_matrix_norm"]},
+                "lr": optimizer.param_groups[0]["lr"],
             })
 
-    if scheduler is not None:
-        scheduler.step()
+        state = {
+            "epoch": epoch,
+            "model_state": model.state_dict(),
+            "optimizer_state": optimizer.state_dict(),
+            "scheduler_state": scheduler.state_dict(),
+            "cfg": cfg,
+            "history": history,
+            "epochs_no_improve": epochs_no_improve,
+        }
 
-    print("total_samples_seg", total_samples_seg)
-    indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
-    print('[IN TRAIN] unique predictions: ', np.unique(np.array(all_preds)))
-    print('[IN TRAIN] predictions: ',[all_preds[i] for i in indices])
-    print('[IN TRAIN] labels: ',[all_labels[i] for i in indices])
+        val_f1 = val_metrics["f1_macro"]
+        is_best = val_f1 > best_f1
+        if is_best:
+            best_f1 = val_f1
+            epochs_no_improve = 0
+            best_val_metrics[f"fold_{fold}"] = val_metrics
+            corresponding_train_metrics[f"fold_{fold}"] = train_metrics
+            print("✓ New best model!")
+        else:
+            epochs_no_improve += 1
 
-    epoch_loss = total_loss / max(1, total_samples)
-    epoch_loss_cls = total_loss_classification / max(1, total_samples)
-    epoch_loss_seg = total_loss_segmentation / max(1, total_samples_seg)
-    avg_dice = total_dice_score / max(1, total_samples_seg)
-    m = _metrics_from_preds(all_labels, all_preds, cfg)
+        epoch_pass = epoch if (HPC == "True" and epoch in [1, 5, 10, 30]) else None
+        save_checkpoint(
+            state, is_best, cfg["save_dir"], fold, exp_name,
+            val_metrics, train_metrics, cfg["num_classes"], epoch_pass
+        )
 
-    return {
-        "loss": epoch_loss,
-        "loss_seg": epoch_loss_seg,
-        "loss_cls": epoch_loss_cls,
-        "dice_score" : avg_dice,
-        "balanced_acc": m["balanced_acc"],
-        "f1_macro": m["f1_macro"],
-        "f1_weighted": m["f1_weighted"],
-        "confusion_matrix": m["confusion_matrix"],
-        "confusion_matrix_norm" : m["confusion_matrix_norm"]
-    }
+        if cfg["freeze_backbone"] in [2, 3, 4] and epoch == cfg["probing_epochs"]:
+            model.enable_full_finetuning(partial_unfreeze=(cfg["freeze_backbone"] == 4))
+            optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
 
-@torch.no_grad()
-def validate_one_epoch(model, loader, criterion, device, cfg):
-    model.eval()
-    total_loss = 0.0
-    total_loss_classification = 0.0
-    total_loss_segmentation = 0.0
-    total_samples = 0
-    total_samples_seg = 0
+        if epochs_no_improve >= cfg["patience"]:
+            print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
+            break
 
-    all_preds, all_labels = [], []
-    total_dice_score = 0
+    print(f"FOLD {fold} Training finished.")
+    save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, cfg["save_dir"], exp_name, fold)
 
-    pbar = tqdm(loader, desc="Val", leave=False)
-    for batch in pbar:
-        images = batch[0].to(device, non_blocking=True)
-        labels = batch[2].to(device, non_blocking=True)
-        attn_mask = batch[3].to(device, non_blocking=True)
-        
-        seg_masks = batch[5]
-    
-        seg_logits, logits = model(images, attn_mask)   # seg_logits: (B,T,1,H,W)  ; logits: (B, num_classes)
-        cls_loss = criterion(logits, labels)
-        seg_loss, n_selected, dice_score = segmentation_loss_skip_empty(seg_logits, seg_masks)
+    if cfg["use_wandb"]:
+        wandb.finish()
 
-        loss = cls_loss + cfg['seg_loss_weight'] * seg_loss        
-
-        bs = labels.size(0)
-        total_loss += loss.item() * bs
-        total_loss_classification += cls_loss.item() * bs
-        total_loss_segmentation += seg_loss.item() * n_selected
-        total_dice_score += dice_score * n_selected
-        total_samples += bs
-        total_samples_seg += n_selected
-
-        preds = logits.argmax(dim=1)
-        all_preds.extend(preds.detach().cpu().tolist())
-        all_labels.extend(labels.detach().cpu().tolist())
-
-    epoch_loss = total_loss / max(1, total_samples)
-    epoch_loss_cls = total_loss_classification / max(1, total_samples)
-    epoch_loss_seg = total_loss_segmentation / max(1, total_samples_seg)
-    avg_dice = total_dice_score / max(1, total_samples_seg)
-    print("total_samples_seg", total_samples_seg)
-    indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
-    print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
-    print('[IN VAL] predictions: ', [all_preds[i] for i in indices])
-    print('[IN VAL] labels: ', [all_labels[i] for i in indices])
-
-    m = _metrics_from_preds(all_labels, all_preds, cfg)
-    return {
-        "loss": epoch_loss,
-        "loss_seg": epoch_loss_seg,
-        "loss_cls": epoch_loss_cls,
-        "dice_score" : avg_dice,
-        "balanced_acc": m["balanced_acc"],
-        "f1_macro": m["f1_macro"],
-        "f1_weighted": m["f1_weighted"],
-        "confusion_matrix": m["confusion_matrix"],
-        "confusion_matrix_norm" : m["confusion_matrix_norm"]
-    }
 
 # =========================
 # Main
 # =========================
 def main():
-    cfg = CFG
+    cfg = CFG.copy()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_name = f"ynet_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
-        run_name = cfg["resume"].split('/')[-1]
+        run_name = cfg["resume"].split("/")[-1]
     exp_name = run_name
-
-    # exp_name = f"{run_name}_{timestamp}"
 
     set_seed(cfg["seed"])
     device = torch.device(cfg["device"])
-    print(f"Using device: {device}")
+    print("Using device:", device)
 
-    # datasets / loaders
-    train_transforms = T.Compose(
-        [
-            T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
-            T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
-            T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.7, 1.0))], p=0.8),
-            T.RandomHorizontalFlip(0.5),
-            T.RandomApply([T.RandomRotation(degrees=10)], p=0.8),
-            T.ToTensor(),
-            # T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
-            T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
-        ]
-    )
-    val_transforms = T.Compose(
-        [
-            T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
-            T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
-            T.ToTensor(),
-            T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
-        ]
-    )
+    train_transforms = T.Compose([
+        T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+        T.Resize((cfg["img_size"], cfg["img_size"]), interpolation=str_to_pil_interp("bicubic")),
+        T.RandomApply([T.RandomResizedCrop(cfg["img_size"], scale=(0.7, 1.0))], p=0.8),
+        T.RandomHorizontalFlip(0.5),
+        T.RandomApply([T.RandomRotation(degrees=10)], p=0.8),
+        T.ToTensor(),
+        T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN), std=torch.tensor(IMAGENET_DEFAULT_STD)),
+    ])
 
-    #init the mask_path_df here
-    mask_paths_df = pd.read_csv(cfg['mask_paths_csv_path'])
-    mask_paths_df = mask_paths_df[mask_paths_df['valid']] #keep valid masks only
-    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace( #alter the paths roots
-        "/data/nvme1/alyaalmsouti/Lung_Database_Point",
-        cfg['frames_root'],
-        regex=False
-    )
-    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace( #capitalize the z
-        r"/z(\d+)/", r"/Z\1/", regex=True
-    )
-    mask_paths_df["mask_number"] = ( # add te mask number
-        mask_paths_df["mask_path"]
-        .str.split("/")
-        .str[-1]
-        .str.split(".")
-        .str[0]
-        .astype(int)
-    )
-    # get 5 cross fold information
-    labels_csv_path = os.path.join(cfg["splits_dir"], 'data_patient_zone_with_labels.csv')
-    csv_file_path = os.path.join(cfg["splits_dir"], 'splits.csv')
-    csv_file = pd.read_csv(csv_file_path)
-    labels_df = pd.read_csv(labels_csv_path)
+    val_transforms = T.Compose([
+        T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+        T.Resize((cfg["img_size"], cfg["img_size"]), interpolation=str_to_pil_interp("bicubic")),
+        T.ToTensor(),
+        T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN), std=torch.tensor(IMAGENET_DEFAULT_STD)),
+    ])
 
+
+    mask_paths_df = configure_mask_df(cfg)
+    splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits.csv"))
+    labels_df = pd.read_csv(os.path.join(cfg["splits_dir"], "data_patient_zone_with_labels.csv"))
+
+    # If im resuming block
     start_fold = 0
+    ckpt = None
     if resume_path and os.path.isdir(resume_path):
-        fold_dirs = [d for d in os.listdir(resume_path) if re.match(r'^fold_\d+$', d)]
-        fold_nums = [int(d.split('_')[1]) for d in fold_dirs]
+        fold_dirs = [d for d in os.listdir(resume_path) if re.match(r"^fold_\d+$", d)]
+        fold_nums = [int(d.split("_")[1]) for d in fold_dirs]
         start_fold = max(fold_nums) if fold_nums else 0
-        ckpt_path = os.path.join(resume_path, f'fold_{start_fold}', 'last.pt')
+        ckpt_path = os.path.join(resume_path, f"fold_{start_fold}", "last.pt")
         ckpt = torch.load(ckpt_path, map_location=device)
         cfg_old = ckpt.get("cfg", cfg)
         cfg = {**cfg_old, "resume_run_id": cfg["resume_run_id"]}
-        print(f"Resuming from: {resume_path} fold: {start_fold} with runname: {run_name} and resume_run id: {cfg['resume_run_id']}" )
+        print(f"Resuming from: {resume_path} fold: {start_fold} run: {run_name} resume_run_id: {cfg['resume_run_id']}")
 
-    # Saving config
+    # save config file
     config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
     Path(os.path.dirname(config_path)).mkdir(parents=True, exist_ok=True)
     with open(config_path, "w") as f:
         json.dump(cfg, f, indent=4)
-    print(f"Config saved to {config_path}")
-
+    print("Config saved to", config_path)
 
     best_val_metrics, corresponding_train_metrics = {}, {}
 
     for fold in range(start_fold, cfg["n_splits"]):
-
-        train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
-        val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
-
-        masks = False
-        if cfg['seg_loss_weight']: masks = True
-        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms, masks = masks, masks_df=mask_paths_df)
-        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=val_transforms, masks= masks, masks_df=mask_paths_df)
-
-        print('Train and Val set sizes', len(train_set), len(val_set))
-
-        if cfg['equal_batches']:
-            per_batch = cfg['batch_size'] // cfg['num_classes']
-            batch_sampler = FixedMixStratifiedBatchSampler(
-                labels=train_set.labels, num_classes=cfg['num_classes'],
-                per_batch=per_batch, target=cfg['target_per_epoch'],
-                window_class=0, shuffle_within=True, seed=cfg['seed']
-            )
-            train_loader = DataLoader(
-                train_set,
-                batch_sampler=batch_sampler,  
-                collate_fn=collate_videos,
-                num_workers=cfg['num_workers'],
-                pin_memory=True,
-                drop_last=False,
-            )
-        else:
-            train_loader = DataLoader(
-                train_set,
-                batch_size=cfg["batch_size"],
-                shuffle=True,
-                num_workers=cfg["num_workers"],
-                collate_fn=collate_videos,
-                pin_memory=True,
-                drop_last=False,
-            )
-        val_loader = DataLoader(
-            val_set,
-            batch_size=cfg["batch_size"],
-            shuffle=False,
-            num_workers=cfg["num_workers"],
-            collate_fn=collate_videos,
-            pin_memory=True,
-            drop_last=False,
+        train_one_fold(
+            fold, splits_df, mask_paths_df,
+            train_transforms, val_transforms, labels_df,
+            cfg, device, run_name, exp_name,
+            resume_path,
+            best_val_metrics, corresponding_train_metrics,
+            ckpt=ckpt if fold == start_fold else None,
         )
-        
-        # model
-        pretrained_model_state_path = f"{cfg['pretrained_unet_folder_path']}/fold_{fold}/best.pt"
-        model = YNetVideoModel(feat_dim=cfg['embedding_dim'], 
-                            num_classes=cfg["num_classes"],
-                            encoder_name=cfg['backbone'],
-                            nhead=cfg["nhead"],
-                            num_transformer_layers=cfg["num_layers"],
-                            dim_feedforward=cfg["dim_feedforward"],
-                            average_and_concat=cfg['average_and_concat'],
-                            state_dict_path=pretrained_model_state_path,
-                            with_decoder_branch=cfg['with_decoder_branch'],
-                            video_aggregator=cfg['video_aggregator'])
-       
-        print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
-        
-        model.to(device)
-
-        # loss / optimizer
-        if not cfg['equal_batches']:
-            labels = train_set.labels
-            present_classes = np.unique(labels)
-
-            cw_present = compute_class_weight(
-                class_weight="balanced",
-                classes=present_classes,
-                y=np.array(labels),
-            )
-
-            # expand to full length = num_classes; set 0 for absent classes
-            full_weights = np.zeros(cfg["num_classes"], dtype=np.float32)
-            full_weights[present_classes] = cw_present.astype(np.float32)
-
-            class_weights = full_weights.tolist()
-            class_weights_tensor = torch.tensor(full_weights, dtype=torch.float32, device=device)
-            criterion = nn.CrossEntropyLoss(weight=class_weights_tensor, label_smoothing = cfg['label_smoothing'])
-            print(f"Computed class weights: {class_weights}")
-        else:
-            criterion = nn.CrossEntropyLoss()
-
-        val_criterion = nn.CrossEntropyLoss()
-
-        #  optimzer and scheduler
-        bb_params = list(model.seg_model.encoder.parameters())
-        rest_params = [p for n, p in model.named_parameters()
-                       if not n.startswith("seg_model.encoder")]
-        
-        if cfg["freeze_backbone"] == 0:
-            backbone_lr_init = cfg["backbone_learning_rate"]
-        else:
-            # 1,2: frozen entire run; 3,4: probing first then unfreeze later
-            backbone_lr_init = 0.0
-    
-        opt_name = cfg.get("optimizer", "adamw").lower()
-        if opt_name == "sgd":
-            optimizer = optim.SGD(
-                [
-                    {"params": bb_params,   "lr": backbone_lr_init, "weight_decay": cfg["weight_decay"]},
-                    {"params": rest_params, "lr": cfg["learning_rate"], "weight_decay": cfg["weight_decay"]},
-                ],
-                momentum=cfg.get("momentum", 0.9),
-                nesterov=cfg.get("nesterov", True),
-            )
-
-        elif opt_name == "adamw":
-            optimizer = optim.AdamW(
-                [
-                    {"params": bb_params,   "lr": backbone_lr_init, "weight_decay": cfg["weight_decay"]},
-                    {"params": rest_params, "lr": cfg["learning_rate"], "weight_decay": cfg["weight_decay"]},
-                ]
-            )
-
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer,
-            T_max=cfg["epochs"],
-            eta_min=cfg["learning_rate"] * 0.1,)
-
-        # --- wandb init ---
-        if cfg["use_wandb"]:
-            if resume_path:
-                wandb.init(project=cfg["project"],entity="alya-almsouti-mbzuai",id=cfg["resume_run_id"],resume="must")
-            else:
-                wandb_cfg["fold"] = fold
-                wandb.init(project=cfg["project"], entity = "alya-almsouti-mbzuai", name=run_name, config=wandb_cfg)
-            wandb.define_metric("epoch")
-            wandb.define_metric("train/*", step_metric="epoch")
-            wandb.define_metric("val/*", step_metric="epoch")
-        
-        # training
-        start_epoch = 0
-        best_f1 = float("-inf")
-        history = {"train_loss": [], "train_f1": [], "val_loss": [], "val_f1": []}
-
-        epochs_no_improve = 0
-
-        if resume_path:
-            model.load_state_dict(ckpt["model_state"], strict=False)
-            optimizer.load_state_dict(ckpt["optimizer_state"])
-            scheduler.load_state_dict(ckpt["scheduler_state"])
-            start_epoch = ckpt.get("epoch", 0)
-            history = ckpt.get("history", history)
-            best_f1 = max(best_f1, max(history.get("val_f1", [-float("inf")])))
-            resume_path = None
-
-
-        for epoch in range(start_epoch + 1, cfg["epochs"] + 1):
-
-            print(f"\nEpoch {epoch}/{cfg['epochs']} (lr={optimizer.param_groups[0]['lr']:.2e})")
-            start = time.time()
-
-            train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, scheduler, device, cfg)
-            val_metrics = validate_one_epoch(model, val_loader, val_criterion, device, cfg)
-
-
-
-            history["train_loss"].append(train_metrics['loss'])
-            history["train_f1"].append(train_metrics['f1_macro'])
-            history["val_loss"].append(val_metrics['loss'])
-            history["val_f1"].append(val_metrics['f1_macro'])
-
-            elapsed = time.time() - start
-            print(f"Epoch {epoch} | {elapsed/60:.1f}m | "
-                f"train: loss {train_metrics['loss']:.4f}, f1 {train_metrics['f1_macro']} | "
-                f"val: loss {val_metrics['loss']:.4f}, f1 {val_metrics['f1_macro']:.4f}")
-
-            # wandb log
-            if cfg["use_wandb"]:
-                wandb.log({
-                    "epoch": epoch,
-                    **{f"train/{k}": v for k, v in train_metrics.items() if k not in ["confusion_matrix", "confusion_matrix_norm"]},
-                    **{f"val/{k}": v for k, v in val_metrics.items()if k not in ["confusion_matrix", "confusion_matrix_norm"]},
-                    "lr": optimizer.param_groups[0]["lr"],
-                })
-
-            # save checkpoints
-            state = {
-                "epoch": epoch,
-                "model_state": model.state_dict(),
-                "optimizer_state": optimizer.state_dict(),
-                "scheduler_state": scheduler.state_dict(),
-                "cfg": cfg,
-                "history": history,
-                "epochs_no_improve":epochs_no_improve
-            }
-
-            val_f1 = val_metrics['f1_macro']
-            is_best = val_f1 > best_f1
-            best_path = None
-            if is_best:
-                best_f1 = val_f1
-                epochs_no_improve = 0
-                best_val_metrics[f"fold_{fold}"] = val_metrics
-                corresponding_train_metrics[f"fold_{fold}"] = train_metrics
-                print("✓ New best model!")
-            else:
-                epochs_no_improve += 1
-
-            epoch_pass = None
-            if HPC == 'True' and epoch in [1, 5, 10, 30]:
-                epoch_pass = epoch
-            
-            last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics,train_metrics,cfg["num_classes"], epoch_pass)
-
-            if cfg['freeze_backbone'] in [3, 4] and epoch == cfg['probing_epochs']:
-                model.enable_full_finetuning(partial_unfreeze = (cfg['freeze_backbone'] == 4))
-                optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
-            
-            # early stopping
-            if epochs_no_improve >= cfg["patience"]:
-                print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
-                break
-
-        print(f"FOLD {fold} Training finished.")
-        save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, cfg['save_dir'], exp_name, fold)
-
-        if cfg["use_wandb"]:
-            wandb.finish()
 
 
 if __name__ == "__main__":

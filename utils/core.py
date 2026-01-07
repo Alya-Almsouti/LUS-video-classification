@@ -4,12 +4,10 @@ import random
 import matplotlib.pyplot as plt
 import torch.nn as nn
 import os
-import random
 from pathlib import Path
 import numpy as np
-
-
 import json
+
 def set_seed(seed: int):
     random.seed(seed)
     torch.manual_seed(seed)
@@ -25,8 +23,6 @@ def plot_and_save_confusion_matrix(cm_norm, save_path, class_names=None, title="
     plt.colorbar(im, fraction=0.046, pad=0.04)
 
     current_num_classes = len(cm_norm[0])
-    # print('cm_norm', cm_norm)
-    # Add text values
     thresh = cm_norm.max() / 2.0
     for i in range(current_num_classes):
         for j in range(current_num_classes):
@@ -103,7 +99,6 @@ def _metrics_from_preds(all_labels, all_preds, cfg):
         "confusion_matrix_norm": cm_norm
     }
 
-
 def save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metrics, save_dir, exp_name, fold):
      # save the average metrics
     val_metrics_to_avg = list(best_val_metrics.values())
@@ -159,3 +154,4 @@ def apply_tgc(image, n_lines=4, sigma_strength=0.05):
 def add_speckle_noise(tensor, mean=0.0, std=0.1):
     noise = torch.randn_like(tensor) * std
     return tensor + tensor * noise
+
