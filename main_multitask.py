@@ -36,34 +36,35 @@ HPC = os.getenv("HPC")
 state_dict_path_dir = None
 save_dir = "/home/alyaalmsouti/VideoWise/checkpoints"
 dataset_root_dir = "/home/alyaalmsouti/lungus_dataset/"
-
+base_checkpoints_path =''
 if HPC == "True":
     save_dir = "/l/users/alya.almsouti/checkpoints"
     dataset_root_dir = "/l/users/alya.almsouti/lungus_dataset/"
+    base_checkpoints_path = '/l/users/alya.almsouti'
     print("inside")
 
 CFG: Dict[str, Any] = {
-    "use_wandb": False,
+    "use_wandb": True,
     "project": "multitask",
 
     "backbone": "resnet18",
     "video_aggregator": "attention",
     "with_decoder_branch": False,
     "average_and_concat": False,
-    "seg_loss_weight": 1,
-    "pretrained_unet_folder_path":"/l/users/alya.almsouti/checkpoints/unet_20260105_142223",
-    "note": "removed frame projection for attention after encoder",
+    "seg_loss_weight": 0,
+    "pretrained_unet_folder_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142223",
+    # "note": "removed frame projection for attention after encoder",
 
-    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes",
+    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/Binary_on_Healthy",
     "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
     "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
     "n_splits": 5,
     "img_size": 256,
-    "num_classes": 4,
+    "num_classes": 2,
     "max_len": 50,
 
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
-    "epochs": 1,
+    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
+    "epochs": 100,
     "batch_size": 4,
     "equal_batches": True,
     "target_per_epoch": 100,
@@ -121,6 +122,7 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
 
     pretrained_model_state_path = None
     if "pretrained_unet_folder_path" in cfg:
+        print(cfg['pretrained_unet_folder_path'])
         pretrained_model_state_path = f"{cfg['pretrained_unet_folder_path']}/fold_{fold}/best.pt"
 
     # Model Loading

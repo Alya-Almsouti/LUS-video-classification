@@ -94,8 +94,11 @@ class YNetVideoModel(nn.Module):
             self.classifier = nn.Linear(out_dim, num_classes)
         else:
             # attention pooling uses encoder channel dim (no projection)
-            self.attention = nn.Linear(c_enc, 1)
-            self.classifier = nn.Linear(c_enc, num_classes)
+            # if no projection remove the next and uncomment the one after
+            self.frame_proj = nn.Linear(c_enc, feat_dim)
+            # feat_dim= c_enc
+            self.attention = nn.Linear(feat_dim, 1)
+            self.classifier = nn.Linear(feat_dim, num_classes)
 
         
     def enable_full_finetuning(self, partial_unfreeze = False):
@@ -164,6 +167,8 @@ class YNetVideoModel(nn.Module):
             logits = self.classifier(cls_out)
 
         else:
+            # remove this if you dont want projection
+            frame_emb = self.frame_proj(frame_emb)
             frame_emb = frame_emb.view(B, T, -1)  # (B, T, C_enc)
             attn_logits = self.attention(frame_emb).squeeze(-1)  # (B, T)
             attn_logits = attn_logits.masked_fill(~padding_mask, float("-inf"))

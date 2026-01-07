@@ -17,7 +17,7 @@ from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
 import json
 # --- your modules ---
-from utils import *
+from utils.core import *
 from video_datasets.mask_dataset import GroupedVideoDataset, collate_fn
 import segmentation_models_pytorch as smp
 import random
@@ -187,13 +187,15 @@ def train_one_epoch(model,processor, loader, loss_fn, optimizer, scheduler, devi
         batch_dice = dice_score(pred_bin, gt)
 
         total_dice += batch_dice * bs
-
+        print('type od dicE:', type(total_dice))
         if step % cfg["print_every"] == 0:
             pbar.set_postfix(
                 loss=f"{total_loss/total_samples:.4f}",
                 dice=f"{total_dice/total_samples:.4f}",
                 lr=f"{optimizer.param_groups[0]['lr']:.2e}",
             )
+        print('REMOVe')
+        break
 
     if scheduler is not None:
         scheduler.step()
@@ -243,6 +245,8 @@ def validate_one_epoch(model,processor, loader, loss_fn, device, cfg):
         batch_dice = dice_score(pred_bin, gt)
 
         total_dice += batch_dice * bs
+        print('REMOVe')
+        break
 
     return {
         "loss": total_loss / total_samples,
