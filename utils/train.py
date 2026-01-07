@@ -243,8 +243,8 @@ def configure_mask_df(cfg):
 
 # ---- optimzer and scheduelr ----
 def build_optimizer(model, cfg):
-    bb_params = list(model.seg_model.encoder.parameters())
-    rest_params = [p for n, p in model.named_parameters() if not n.startswith("seg_model.encoder")]
+    bb_params = list(model.encoder.parameters())
+    rest_params = [p for n, p in model.named_parameters() if not n.startswith("encoder")]
 
     backbone_lr = cfg["backbone_learning_rate"] if cfg["freeze_backbone"] == 0 else 0.0
 

@@ -51,6 +51,7 @@ CFG: Dict[str, Any] = {
     "with_decoder_branch": False,
     "average_and_concat": False,
     "seg_loss_weight": 1,
+    "pretrained_unet_folder_path":"/l/users/alya.almsouti/checkpoints/unet_20260105_142223",
     "note": "removed frame projection for attention after encoder",
 
     "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes",
@@ -111,8 +112,6 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
     val_ids = splits_df[splits_df["split"] == fold]["Patient_ID"].tolist()
 
     masks = bool(cfg["seg_loss_weight"])
-    print('REMOVE HERE')
-    masks = True
     train_set = GroupedVideoDataset(cfg["frames_root"], train_ids, labels_df, cfg["max_len"], cfg["num_classes"],transform=train_transforms, masks=masks, masks_df=mask_paths_df)
     val_set = GroupedVideoDataset(cfg["frames_root"], val_ids, labels_df, cfg["max_len"], cfg["num_classes"],transform=val_transforms, masks=masks, masks_df=mask_paths_df)
 

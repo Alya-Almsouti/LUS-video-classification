@@ -17,8 +17,9 @@ def load_encoder_from_unet_ckpt(encoder, ckpt_path):
 
 
 def get_encoder_dimensions(with_decoder_branch):
+    #BROKEN FIX
     with torch.no_grad():
-        dummy = torch.zeros(1, in_ch, 64, 64)
+        dummy = torch.zeros(1, 3, 64, 64)
         feats = self._encode(dummy)
         c_enc = feats[-1].shape[1]
         c_dec = None
@@ -26,7 +27,7 @@ def get_encoder_dimensions(with_decoder_branch):
             # only valid when use_masks=True (enforced above)
             dec_dummy = self.seg_model.decoder(feats)
             c_dec = dec_dummy.shape[1]
-        return c_dec, c_dec
+        return c_enc, c_dec
             
 
 class YNetVideoModel(nn.Module):
