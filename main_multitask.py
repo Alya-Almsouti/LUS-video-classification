@@ -24,6 +24,7 @@ from models.multitask_model import YNetVideoModel
 from utils.core import set_seed, count_trainable_params, save_checkpoint, save_stats_on_val_train_metrics
 from utils.train import train_one_epoch, validate_one_epoch, build_loaders, configure_mask_df, build_optimizer, build_scheduler
 
+import argparse
 
 # =========================
 # Config
@@ -48,22 +49,22 @@ CFG: Dict[str, Any] = {
     "project": "multitask",
 
     "backbone": "resnet18",
-    "video_aggregator": "attention",
+    "video_aggregator": "transformer",
     "with_decoder_branch": False,
-    "average_and_concat": False,
+    "average_and_concat": True,
     "seg_loss_weight": 0,
-    "pretrained_unet_folder_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142223",
+    "pretrained_unet_folder_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
     # "note": "removed frame projection for attention after encoder",
 
-    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/Binary_on_Healthy",
+    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes",
     "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
     "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
     "n_splits": 5,
     "img_size": 256,
-    "num_classes": 2,
+    "num_classes": 4,
     "max_len": 50,
 
-    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "batch_size": 4,
     "equal_batches": True,
@@ -259,6 +260,12 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
 # Main
 # =========================
 def main():
+    # for paralelizing the folds
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fold", type=int, default=None, help="Fold index to run (0..n_splits-1). If None, run all.")
+    parser.add_argument("--gpu", type=int, default=None, help="GPU index to use. If None, use CUDA_VISIBLE_DEVICES.")
+    args = parser.parse_args()
+
     cfg = CFG.copy()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_name = f"ynet_{timestamp}"
@@ -268,6 +275,12 @@ def main():
     exp_name = run_name
 
     set_seed(cfg["seed"])
+
+    if args.gpu is not None:
+        torch.cuda.set_device(args.gpu)
+        device = torch.device(f"cuda:{args.gpu}")
+    else:
+        device = torch.device(cfg["device"])
     device = torch.device(cfg["device"])
     print("Using device:", device)
 
@@ -315,7 +328,14 @@ def main():
 
     best_val_metrics, corresponding_train_metrics = {}, {}
 
-    for fold in range(start_fold, cfg["n_splits"]):
+
+    if args.fold is not None:
+        fold_list = [args.fold]
+    else:
+        fold_list = list(range(cfg["n_splits"]))
+
+    # If i want to resume its different idk
+    for fold in fold_list:
         train_one_fold(
             fold, splits_df, mask_paths_df,
             train_transforms, val_transforms, labels_df,
