@@ -7,6 +7,7 @@ from torch.nn.utils.rnn import pad_sequence
 import torchvision.transforms.v2 as T 
 import cv2
 import json
+import random
 
 def get_points(mask):
     _, ys, xs = np.where(mask > 0)
@@ -56,6 +57,9 @@ class GroupedVideoDataset(Dataset):
             if row.patient in patients_list:
                 id, mask_path = row.patient_zone_id, row.mask_path
                 self.patient_vid_ids_with_mask_paths.append((id, mask_path))
+
+        rng = random.Random(42)
+        rng.shuffle(self.patient_vid_ids_with_mask_paths)
         self.transform = transform
         self.kernel = np.ones((3, 3), np.uint8)
 
