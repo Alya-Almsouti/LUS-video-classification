@@ -119,6 +119,12 @@ class YNetVideoModel(nn.Module):
         feats = self.encoder(x)
         encoder_final = feats[-1]                           # (B*T, C_enc, Hf, Wf)
 
+        # ---- add for Grad-CAM ----
+        self._cam_feats = encoder_final
+        self._cam_grads = None
+        encoder_final.register_hook(lambda g: setattr(self, "_cam_grads", g))
+        # --------------------------
+
         # seg output only if masks enabled
         seg_logits = None
         if self.use_masks:

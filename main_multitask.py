@@ -281,7 +281,6 @@ def main():
         device = torch.device(f"cuda:{args.gpu}")
     else:
         device = torch.device(cfg["device"])
-    device = torch.device(cfg["device"])
     print("Using device:", device)
 
     train_transforms = T.Compose([
