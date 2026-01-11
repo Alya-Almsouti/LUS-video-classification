@@ -69,8 +69,8 @@ CFG: Dict[str, Any] = {
     'splits_dir': f'{dataset_root_dir}/removed_healthy_for_unhealthy/5_fold/4_Classes/splits.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "img_size": 224,
-    "num_workers":2,
-    # "batch_size": 64,
+    # "num_workers":2,
+    "batch_size": 64,
     "batch_size": 2,
 
     # training
@@ -79,9 +79,9 @@ CFG: Dict[str, Any] = {
         "heads": (0,1,2,3,4,5),
         "block_index": 1
     },
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
-    # "epochs": 200,
-    "epochs": 1,
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "epochs": 200,
+    # "epochs": 1,
     "learning_rate": 1e-4,
     "weight_decay": 0.05,
     "optimizer": "adamw",   # or "sgd" 
@@ -656,9 +656,9 @@ def main():
         val_set_ids = [patient for patient in all_val_set_ids if patient in patients]
 
         train_set_ids = [patient for patient in patients if patient not in val_set_ids]
-        print("RMOVE HERE ALSO")
-        val_set_ids = val_set_ids[:2]
-        train_set_ids = train_set_ids[:2]
+        # print("ReMOVE HERE ALSO")
+        # val_set_ids = val_set_ids[:2]
+        # train_set_ids = train_set_ids[:2]
         train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name,cfg, device, fold)
 
 
