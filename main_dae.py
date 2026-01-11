@@ -46,7 +46,7 @@ dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 if HPC == "True":
     state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
-    dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
+    dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
 
 def ensure_rgb(img):
     return img.convert("RGB") if img.mode != "RGB" else img
@@ -58,20 +58,20 @@ def ensure_rgb(img):
 
 
 CFG: Dict[str, Any] = {
-    "use_wandb": False,
+    "use_wandb": True,
     "project": "dae-pretraining", 
 
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
     "videos_used":"all_masks", # everything, all_masks :only frames with masks, all_annotated_masks: only frames with annotated masks
-    "mask_paths_csv":f'/home/alyaalmsouti/lungus_dataset/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
-    'splits_dir': f'{dataset_root_dir}/removed_healthy_for_unhealthy/5_fold/4_Classes/splits.csv',
+    "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
+    'splits_dir': f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes/splits.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "img_size": 224,
-    # "num_workers":2,
+    "num_workers":2,
     "batch_size": 64,
-    "batch_size": 2,
+    # "batch_size": 2,
 
     # training
     "use_masks_loss": {
@@ -161,7 +161,7 @@ def attn_multihead_side_dilation_loss(
     masks,              # [B, 1, 224, 224] (or any multiple of 16)
     heads=(0,1,2,3),
     dilate_every = 2, 
-    thr=0.2,
+    thr=0.1,
     eps=0.3,
     high=1.0,
     low=0.0,
