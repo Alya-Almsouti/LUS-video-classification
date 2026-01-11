@@ -233,20 +233,23 @@ def enable_attn_capture(model, block_i: int):
     This is the *pure softmax* attention (pre-dropout), with gradients.
     """
     attn = model.blocks[block_i].attn  # timm.models.vision_transformer.Attention
-
+    # print('is attn.fused_attn:', attn.fused_attn)
+    # print(inspect.getsource(attn.forward))
     def forward_with_capture(self, x):
         B, N, C = x.shape
-        qkv = self.qkv(x).reshape(B, N, 3, self.num_heads, C // self.num_heads)
-        qkv = qkv.permute(2, 0, 3, 1, 4)  # [3, B, H, N, Hd]
-        q, k, v = qkv[0], qkv[1], qkv[2]
+        
+        qkv = self.qkv(x).reshape(B, N, 3, self.num_heads, self.head_dim).permute(2, 0, 3, 1, 4) # [3, B, H, N, Hd] 
+        q, k, v = qkv.unbind(0)
+        q, k = self.q_norm(q), self.k_norm(k)
 
-        attn_scores = (q @ k.transpose(-2, -1)) * self.scale   # [B, H, N, N]
-        attn_probs  = attn_scores.softmax(dim=-1)             # <-- EXACT softmax(qk^T/sqrt(dk))
+        q = q * self.scale
+        attn = q @ k.transpose(-2, -1)
+        attn = attn.softmax(dim=-1)
+        self.last_attn = attn 
+        attn = self.attn_drop(attn)
+        x = attn @ v
 
-        self.last_attn = attn_probs  # keep graph for loss_attn!
-
-        attn_probs = self.attn_drop(attn_probs)
-        x = (attn_probs @ v).transpose(1, 2).reshape(B, N, C)
+        x = x.transpose(1, 2).reshape(B, N, C)
         x = self.proj(x)
         x = self.proj_drop(x)
         return x

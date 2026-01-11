@@ -23,7 +23,7 @@ import json
 # --- your modules ---
 from utils.core import *
 from video_datasets.mask_dataset import GroupedVideoDataset
-from models.vit_autoencoder import VisionTransformerAutoencoder 
+from models.vit_autoencoder import VisionTransformerAutoencoder , enable_attn_capture
 import torch.nn.functional as F
 
 import torchvision
@@ -58,7 +58,7 @@ def ensure_rgb(img):
 
 
 CFG: Dict[str, Any] = {
-    "use_wandb": True,
+    "use_wandb": False,
     "project": "dae-pretraining", 
 
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
@@ -70,18 +70,24 @@ CFG: Dict[str, Any] = {
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "img_size": 224,
     "num_workers":2,
-    "batch_size": 64,
+    # "batch_size": 64,
+    "batch_size": 2,
 
     # training
-    "use_masks_loss": None,
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
-    "epochs": 200,
+    "use_masks_loss": {
+        "weight": 1.0,
+        "heads": (0,1,2,3,4,5),
+        "block_index": 1
+    },
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    # "epochs": 200,
+    "epochs": 1,
     "learning_rate": 1e-4,
     "weight_decay": 0.05,
     "optimizer": "adamw",   # or "sgd" 
 
     "seed": 42,
-    "patience": 50,      
+    "patience": 25,      
     "save_dir": save_dir,
 }
 
@@ -122,6 +128,111 @@ def add_gaussian_noise_in_pixel_space(x_norm, sigma=0.1):
     return (x_pix_noisy - mean) / std
 
 @torch.no_grad()
+def maybe_save_attn_vs_heat_4heads(
+    heats,        # list of 4 tensors [196,196]
+    attns,        # list of 4 tensors [196,196]
+    head_ids,     # list of 4 ints
+    mask_attn_dir: str,
+    tag: str,
+):
+    Path(mask_attn_dir).mkdir(parents=True, exist_ok=True)
+
+    fig, axes = plt.subplots(2, 4, figsize=(16, 8))
+
+    for i in range(4):
+        h = heats[i].numpy()
+        a = attns[i].numpy()
+
+        axes[0, i].imshow(h, aspect="auto")
+        axes[0, i].set_title(f"Heat – head {head_ids[i]}")
+        axes[0, i].axis("off")
+
+        axes[1, i].imshow(a, aspect="auto")
+        axes[1, i].set_title(f"Attn – head {head_ids[i]}")
+        axes[1, i].axis("off")
+
+    plt.tight_layout()
+    plt.savefig(os.path.join(mask_attn_dir, f"{tag}.png"), dpi=150)
+    plt.close(fig)
+
+
+def attn_multihead_side_dilation_loss(
+    attn_full,          # [B, H, N, N]
+    masks,              # [B, 1, 224, 224] (or any multiple of 16)
+    heads=(0,1,2,3),
+    dilate_every = 2, 
+    thr=0.2,
+    eps=0.3,
+    high=1.0,
+    low=0.0,
+    mask_attn_dir=None,
+    debug_p=0.01,
+    epoch=None,
+    step=None,
+    prefix="train",
+):
+    do_save = (mask_attn_dir is not None) and (random.random() < debug_p)
+    vis_heats, vis_attns, vis_heads = [], [], []
+
+    device = attn_full.device
+    B, Hh, N, _ = attn_full.shape
+    H14 = W14 = 14
+    L = H14 * W14
+
+    masks = masks.to(device)
+    masks_14 = F.avg_pool2d(masks, kernel_size=16, stride=16)          # [B,1,14,14]
+    good0 = (masks_14 > thr).float()                                   # [B,1,14,14]
+
+    def make_side_mask(good):  # good: [B,1,14,14]
+        side_mask = torch.zeros_like(good)
+        for b in range(B):
+            ys = torch.where(good[b, 0] > 0.5)[0]
+
+            if len(ys) > 0:
+                y_min = ys.min()
+                side_mask[b, 0, y_min:, :] = 1.0  # line + everything below
+
+        return side_mask
+
+    def dilate_8(mask):  # one step, 8-neighborhood, [B,1,14,14] -> [B,1,14,14]
+        m = (mask > 0.5).float()
+        k = torch.ones((1, 1, 3, 3), device=device)
+        return (F.conv2d(m, k, padding=1) > 0).float()
+
+    losses = []
+    side = make_side_mask(good0)               # side mask from ORIGINAL good0
+    last_good = good0.clone()
+    for idx, head_idx in enumerate(heads):
+        if idx != 0 and idx% dilate_every == 0:
+            good = dilate_8(last_good)
+            good = good * side
+            last_good = good.clone()
+        # visualize(last_good[0, 0].cpu().numpy(), title=f"Good patch mask for head {head_idx} after dilation steps")
+        good_flat = last_good.flatten(1)                    # [B,196]
+        heat = low + (high - low) * (good_flat[:, :, None] * good_flat[:, None, :])  # [B,196,196]
+        heat = heat * (1 - eps) + 0.5 * eps            # keep away from {0,1}
+        # visualize(heat[0].cpu().numpy(), title=f"Target heatmap for head {head_idx}")
+        attn = attn_full[:, head_idx, 1:, 1:].clamp(1e-6, 1 - 1e-6)     # [B,196,196]
+        losses.append(F.binary_cross_entropy(attn, heat))
+
+        if do_save and len(vis_heats) < 4:
+            # store ONLY batch element 0, and detach to avoid graph references
+            vis_heats.append(heat[0].detach().cpu())
+            vis_attns.append(attn[0].detach().cpu())
+            vis_heads.append(head_idx)
+
+    if do_save and len(vis_heats) == 4:
+        tag = f"{prefix}_e{epoch:03d}_s{step:05d}"
+        maybe_save_attn_vs_heat_4heads(
+            heats=vis_heats,
+            attns=vis_attns,
+            head_ids=vis_heads,
+            mask_attn_dir=mask_attn_dir,
+            tag=tag,
+        )
+    return torch.stack(losses).mean()
+
+@torch.no_grad()
 def maybe_save_recon_images(
     images,
     model,
@@ -152,7 +263,7 @@ def maybe_save_recon_images(
 # =========================
 # Train / Val loops
 # =========================
-def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int, recon_vis_dir: str = None):
+def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int, recon_vis_dir: str = None, mask_attn_dir: str = None):
     model.train()
     total_loss = 0.0
     total_samples = 0
@@ -161,12 +272,18 @@ def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int
     for step, batch in enumerate(pbar, 1):
         images = batch[0].to(device, non_blocking=True)  # [B,3,H,W]
         images_noisy = add_gaussian_noise_in_pixel_space(images, sigma=0.1)
-        # masks = batch[1].to(device, non_blocking=True) # unused for AE pretraining
 
         optimizer.zero_grad(set_to_none=True)
 
         reconstruction_loss, pred = model(images, images_noisy)   # your model already returns (loss, pred)
-        loss = reconstruction_loss
+
+        if cfg['use_masks_loss'] != None:
+            masks = batch[1].to(device, non_blocking=True)
+            attn_full = model.blocks[cfg['use_masks_loss']['block_index']].attn.last_attn
+            loss_attn = attn_multihead_side_dilation_loss(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
+            loss = reconstruction_loss + cfg['use_masks_loss']['weight'] * loss_attn
+        else:
+            loss = reconstruction_loss
 
         loss.backward()
         optimizer.step()
@@ -191,7 +308,7 @@ def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int
 
 
 @torch.no_grad()
-def validate_one_epoch(model, loader, device, cfg, epoch: int, recon_vis_dir: str = None):
+def validate_one_epoch(model, loader, device, cfg, epoch: int, recon_vis_dir: str = None, mask_attn_dir: str = None):
     model.eval()
     total_loss = 0.0
     total_samples = 0
@@ -203,7 +320,14 @@ def validate_one_epoch(model, loader, device, cfg, epoch: int, recon_vis_dir: st
         # masks = batch[1].to(device, non_blocking=True) # unused for AE pretraining
 
         reconstruction_loss, pred = model(images, images_noisy)   # your model already returns (loss, pred)
-        loss = reconstruction_loss
+
+        if cfg['use_masks_loss'] != None:
+            masks = batch[1].to(device, non_blocking=True)
+            attn_full = model.blocks[cfg['use_masks_loss']['block_index']].attn.last_attn
+            loss_attn = attn_multihead_side_dilation_loss(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="val")
+            loss = reconstruction_loss + cfg['use_masks_loss']['weight'] * loss_attn
+        else:
+            loss = reconstruction_loss
 
         bs = images.size(0)
         total_loss += loss.item() * bs
@@ -248,6 +372,9 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
     
 
     model = VisionTransformerAutoencoder(img_size=cfg['img_size'])
+    if cfg['use_masks_loss'] is not None:
+        enable_attn_capture(model, cfg['use_masks_loss']['block_index'])
+
     print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
     model.to(device)
 
@@ -274,6 +401,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
     history = {"train_loss": [], "val_loss": []}
     epochs_no_improve = 0
     recon_vis_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}", "recon_vis")
+    mask_attn_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}", "mask_vis")
     best_val_metrics = {}
     corresponding_train_metrics = {}
 
@@ -284,7 +412,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
 
         train_metrics = train_one_epoch(
             model, train_loader, optimizer, scheduler, device, cfg,
-            epoch=epoch, recon_vis_dir=recon_vis_dir
+            epoch=epoch, recon_vis_dir=recon_vis_dir, mask_attn_dir=mask_attn_dir
         )
         val_metrics = validate_one_epoch(
             model, val_loader, device, cfg,
@@ -381,8 +509,8 @@ def gpu_is_free(gpu_id: int, util_thresh: int = 10, mem_used_thresh_mb: int = 80
 def build_transforms(cfg):
     train_transforms = T.Compose([
         T.Lambda(ensure_rgb),
-        T.Resize((cfg["img_size"], cfg["img_size"]), interpolation=str_to_pil_interp("bicubic")),
-        T.RandomApply([T.RandomResizedCrop(cfg["img_size"], scale=(0.75, 1.0))], p=0.8),
+        T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
+        T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.7, 1.0))], p=0.8),
         T.RandomHorizontalFlip(0.5),
         T.RandomApply([T.RandomRotation(degrees=10)], p=0.8),
         T.ToTensor(),
@@ -528,9 +656,9 @@ def main():
         val_set_ids = [patient for patient in all_val_set_ids if patient in patients]
 
         train_set_ids = [patient for patient in patients if patient not in val_set_ids]
-        # print("RMOVE HERE ALSO")
-        # val_set_ids = val_set_ids[:2]
-        # train_set_ids = train_set_ids[:2]
+        print("RMOVE HERE ALSO")
+        val_set_ids = val_set_ids[:2]
+        train_set_ids = train_set_ids[:2]
         train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name,cfg, device, fold)
 
 
@@ -576,6 +704,7 @@ def main_parallel():
         p.join()
 
 if __name__ == "__main__":
-    import multiprocessing as mp
-    mp.set_start_method("spawn", force=True)
-    main_parallel()
+    # import multiprocessing as mp
+    # mp.set_start_method("spawn", force=True)
+    # main_parallel()
+    main()
