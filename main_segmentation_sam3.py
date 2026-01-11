@@ -45,7 +45,7 @@ dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 if HPC == "True":
     state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
-    dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
+    dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
     print('inside')
 
 CFG: Dict[str, Any] = {
@@ -58,8 +58,8 @@ CFG: Dict[str, Any] = {
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
-    "mask_paths_csv":f'/home/alyaalmsouti/lungus_dataset/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
-    'splits_dir': f'{dataset_root_dir}/removed_healthy_for_unhealthy/5_fold/4_Classes/splits.csv',
+    "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
+    'splits_dir': f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes/splits.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     # "n_splits" : 5,
     "img_size": 256,
@@ -184,18 +184,17 @@ def train_one_epoch(model,processor, loader, loss_fn, optimizer, scheduler, devi
 
         # calc dice
         gt = masks.detach().float().cpu()
-        batch_dice = dice_score(pred_bin, gt)
+        batch_dice = dice_score(pred_bin, gt).item()
 
         total_dice += batch_dice * bs
-        print('type od dicE:', type(total_dice))
         if step % cfg["print_every"] == 0:
             pbar.set_postfix(
                 loss=f"{total_loss/total_samples:.4f}",
                 dice=f"{total_dice/total_samples:.4f}",
                 lr=f"{optimizer.param_groups[0]['lr']:.2e}",
             )
-        print('REMOVe')
-        break
+        # print('REMOVe')
+        # break
 
     if scheduler is not None:
         scheduler.step()
@@ -242,11 +241,11 @@ def validate_one_epoch(model,processor, loader, loss_fn, device, cfg):
 
         # calc dice
         gt = masks.detach().float().cpu()
-        batch_dice = dice_score(pred_bin, gt)
+        batch_dice = dice_score(pred_bin, gt).item()
 
         total_dice += batch_dice * bs
-        print('REMOVe')
-        break
+        # print('REMOVe')
+        # break
 
     return {
         "loss": total_loss / total_samples,
@@ -255,7 +254,7 @@ def validate_one_epoch(model,processor, loader, loss_fn, device, cfg):
 
 
 # =========================
-# Train one epoch
+# Train one fold
 # =========================
 best_val_metrics, corresponding_train_metrics = {}, {}
 def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name, cfg, device,resume_path, fold):
@@ -340,8 +339,8 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
         history["val_dice"].append(val_metrics['dice'])
         elapsed = time.time() - start
         print(f"Epoch {epoch} | {elapsed/60:.1f}m | "
-            f"train: loss {train_metrics['loss']:.4f}, f1 {train_metrics['dice']} | "
-            f"val: loss {val_metrics['loss']:.4f}, f1 {val_metrics['dice']:.4f}")
+            f"train: loss {train_metrics['loss']:.4f}, dice {train_metrics['dice']} | "
+            f"val: loss {val_metrics['loss']:.4f}, dice {val_metrics['dice']:.4f}")
         # wandb log
         if cfg["use_wandb"]:
             wandb.log({
@@ -385,11 +384,21 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
             json.dump(corresponding_train_metrics, f, indent=4)
 
         if is_best:
-            best_path = os.path.join(fold_dir, "best.pt")
+            best_path = os.path.join(fold_dir, "best_adapter")
             model.save_pretrained(best_path)
             
-        last_path = os.path.join(fold_dir, "last.pt")
+        last_path = os.path.join(fold_dir, "last_adapter")
         model.save_pretrained(last_path)
+        torch.save(
+            {
+                "epoch": epoch,
+                "optimizer": optimizer.state_dict(),
+                "scheduler": scheduler.state_dict(),
+                "best_f1": best_f1,
+                "epochs_no_improve": epochs_no_improve,
+            },
+            os.path.join(last_path, "trainer_state.pt")
+        )
         # early stopping
         if epochs_no_improve >= cfg["patience"]:
             print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
