@@ -27,8 +27,6 @@ class GroupedVideoDataset(Dataset):
                     label -= 1
                 self.patient_vid_ids_with_labels.append((id, label))
 
-        print('REMOVE me!')
-        self.patient_vid_ids_with_labels = self.patient_vid_ids_with_labels[:100]
         self.root_dir=root_dir
         self.labels = [x for _, x in self.patient_vid_ids_with_labels]
         self.max_len = max_len

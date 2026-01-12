@@ -50,13 +50,16 @@ CFG: Dict[str, Any] = {
 
     "backbone": "resnet18",
     "video_aggregator": "transformer",
+    
     "with_decoder_branch": False,
     "average_and_concat": True,
+
     "seg_loss_weight": 0,
-    "pretrained_unet_folder_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
+
     # "note": "removed frame projection for attention after encoder",
 
-    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes",
+    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy_new/5_fold/4_Classes",
     "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
     "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
     "n_splits": 5,
@@ -122,9 +125,9 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
     train_loader, val_loader = build_loaders(train_set, val_set, cfg)
 
     pretrained_model_state_path = None
-    if "pretrained_unet_folder_path" in cfg:
-        print(cfg['pretrained_unet_folder_path'])
-        pretrained_model_state_path = f"{cfg['pretrained_unet_folder_path']}/fold_{fold}/best.pt"
+    if "pretrained_model_path" in cfg:
+        print(cfg['pretrained_model_path'])
+        pretrained_model_state_path = f"{cfg['pretrained_model_path']}/fold_{fold}/best.pt"
 
     # Model Loading
     model = YNetVideoModel(

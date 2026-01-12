@@ -49,7 +49,7 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
 
-    "backbone":"usfm",
+    "backbone":"hico",
     "video_aggregator": "transformer",
 
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_20251218_072156",
@@ -66,7 +66,7 @@ CFG: Dict[str, Any] = {
 
     # training
     "device": "cuda" if torch.cuda.is_available() else "cpu",
-    "epochs": 1,
+    "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,
     "backbone_learning_rate": 5e-6,
@@ -418,10 +418,11 @@ def main():
             else:
                 epochs_no_improve += 1
 
-            print("REMOVED SAVING 1, 5, 10, 30 epochs")
+            # print("REMOVED SAVING 1, 5, 10, 30 epochs")
             epoch_pass = None
-            if HPC == 'True' and epoch in [1, 5, 10, 30]:
-                epoch_pass = epoch
+
+            # if HPC == 'True' and epoch in [1, 5, 10, 30]:
+            #     epoch_pass = epoch
             
             last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics,train_metrics,cfg["num_classes"], epoch_pass)
 
