@@ -26,8 +26,9 @@ class GroupedVideoDataset(Dataset):
                     #  to make them from 0 to 2 instead of 1 to 3
                     label -= 1
                 self.patient_vid_ids_with_labels.append((id, label))
-        # print('REMOVE me!')
-        # self.patient_vid_ids_with_labels = self.patient_vid_ids_with_labels[:100]
+
+        print('REMOVE me!')
+        self.patient_vid_ids_with_labels = self.patient_vid_ids_with_labels[:100]
         self.root_dir=root_dir
         self.labels = [x for _, x in self.patient_vid_ids_with_labels]
         self.max_len = max_len
@@ -86,8 +87,8 @@ class GroupedVideoDataset(Dataset):
             # convert from 3 to 1 channel
             masks_tensor = masks_tensor.mean(dim=1, keepdim=True)
             return frames_tensor, masks_tensor, label, patient_zone_id 
-        if self.get_frames_chosen:
-            return frames_tensor, masks_tensor, label, patient_zone_id, chosen_frames
+        # if self.get_frames_chosen:
+        #     return frames_tensor, masks_tensor, label, patient_zone_id, chosen_frames
         return frames_tensor, label, patient_zone_id 
     
     def get_gaussian_distributed_frames(self, frame_paths):
@@ -125,9 +126,9 @@ def collate_videos(batch):
         attn_mask: (B, T_max) with 1 for valid frames and 0 for padded (tensor)
         ids: list of video_ids (len B) (list)
     """
-    masks = False
+    get_masks = False
     if len(batch[0]) == 4:
-        masks = True
+        get_masks = True
         # print("change here when wanting to use masks")
         # videos, labels, ids, chosen_frames = zip(*batch)
         videos, masks, labels, ids = zip(*batch)  # lists/tuples
@@ -145,7 +146,7 @@ def collate_videos(batch):
 
     labels = torch.tensor(labels, dtype=torch.long)
 
-    if masks:
+    if get_masks:
         masks_padded =  pad_sequence(masks, batch_first=True)
         return videos_padded, lengths, labels, attn_mask, list(ids), masks_padded
         # Change the commented to when you anted to return the chosen frames

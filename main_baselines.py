@@ -21,8 +21,8 @@ from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
 import json
 # --- your modules ---
-from utils import *
-from utils import _metrics_from_preds
+from utils.core import *
+from utils.core import _metrics_from_preds
 from video_datasets.dataset import GroupedVideoDataset, collate_videos
 from models.model_baseline import Baseline
 import torch.nn.functional as F
@@ -42,10 +42,9 @@ dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 if HPC == "True":
     state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
-    dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
+    dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
     print('inside')
 
-print("WHEN RUNNING WITH DIFFERENT VIDEO AGGREGATOR FIX THE FREEAING OF THE BACKBONE")
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
@@ -56,8 +55,7 @@ CFG: Dict[str, Any] = {
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_20251218_072156",
     # "resume_run_id":"1n4exk6s",
     # data
-    # FIXX
-    "splits_dir":f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
 
     "n_splits" : 5,
@@ -68,7 +66,7 @@ CFG: Dict[str, Any] = {
 
     # training
     "device": "cuda" if torch.cuda.is_available() else "cpu",
-    "epochs": 100,
+    "epochs": 1,
     "num_workers": 2,
     "learning_rate": 1e-5,
     "backbone_learning_rate": 5e-6,
@@ -110,7 +108,6 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         attn_mask = batch[3].to(device, non_blocking=True)
 
         assert torch.isfinite(images).all(), "NaN/Inf in images"
-        assert torch.isfinite(attn_mask).all(), "NaN/Inf in attn_mask"
         assert labels.dtype == torch.long
         assert 0 <= labels.min() and labels.max() < cfg["num_classes"]
 
@@ -394,7 +391,8 @@ def main():
                     "epoch": epoch,
                     **{f"train/{k}": v for k, v in train_metrics.items() if k not in ["confusion_matrix", "confusion_matrix_norm"]},
                     **{f"val/{k}": v for k, v in val_metrics.items()if k not in ["confusion_matrix", "confusion_matrix_norm"]},
-                    "lr": optimizer.param_groups[0]["lr"],
+                    "lr": optimizer.param_groups[1]["lr"],
+                    "backbone_lr":optimizer.param_groups[0]["lr"]
                 })
 
             # save checkpoints
@@ -431,6 +429,12 @@ def main():
             if epoch == cfg['probing_epochs']:
                 model.enable_partial_fituning()
                 optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
+                # redefine scheduler 
+                scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                    optimizer,
+                    T_max=cfg["epochs"] - epoch,
+                    eta_min=cfg["learning_rate"] * 0.1,
+                )
             
             # early stopping
             if epochs_no_improve >= cfg["patience"]:

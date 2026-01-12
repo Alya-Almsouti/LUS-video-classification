@@ -55,10 +55,11 @@ class Baseline(nn.Module):
         elif self.backbone in ['vit_small']:
             self.projection_layer = nn.Linear(_VIT_SMALL_EMB_DIM, embedding_dim)
 
+        # freeze backbone to linear probe in the first few layers
+        for p in self.image_encoder.parameters():
+            p.requires_grad = False
+            
         if self.video_aggregator == 'transformer':
-            # freeze backbone to linear probe in the first few layers
-            for p in self.image_encoder.parameters():
-                p.requires_grad = False
 
             # transformer realted variables
             num_layers, nhead, dim_feedforward, dropout = 2, 4, 1024, 0.3
@@ -81,8 +82,6 @@ class Baseline(nn.Module):
         else:
             print("Video Aggregator method is not defined")
 
-        print("remove this later")
-        self.enable_partial_fituning()
 
     def _init_image_encoder(self, state_dict_path = None):
 
