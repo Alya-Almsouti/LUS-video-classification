@@ -79,7 +79,7 @@ def reduce_tensor(tensor):
 
 
 def load_pretrained(weights_path, model):
-    checkpoint = torch.load(weights_path, map_location="cpu")
+    checkpoint = torch.load(weights_path, map_location="cpu", weights_only=True)
     checkpoint_model = checkpoint
     # checkpoint_model = remap_pretrained_keys_vit(model, checkpoint_model)
     msg = model.load_state_dict(checkpoint_model, strict=False)

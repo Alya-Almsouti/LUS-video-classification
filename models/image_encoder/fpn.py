@@ -104,11 +104,13 @@ class FPNresnet18(nn.Module):
         So we choose bilinear upsample which supports arbitrary output sizes.
         '''
         _,_,H,W = y.size()
-        return F.upsample(x, size=(H,W), mode='bilinear') + y
+        # upsample was depricated
+        return F.interpolate(x, size=(H,W), mode='bilinear') + y
 
     def forward(self, x):
         # Bottom-up
         c2,c3,c4,c5,f = self.R18(x)
+
 
         # Top-down
         p5 = self.toplayer(c5)

@@ -23,10 +23,8 @@ import json
 # --- your modules ---
 from utils import *
 from utils import _metrics_from_preds
-from video_datasets.dataset import GroupedVideoDataset, collate_videos,FixedMixStratifiedBatchSampler
-from models.model_vit import HicoTransfromer 
-from models.model import Hico1DCNN
-from models.model_vit_radon import HicoTransfromerRadon
+from video_datasets.dataset import GroupedVideoDataset, collate_videos
+from models.model_baseline import Baseline
 import torch.nn.functional as F
 
 # =========================
@@ -47,12 +45,13 @@ if HPC == "True":
     dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
     print('inside')
 
+print("WHEN RUNNING WITH DIFFERENT VIDEO AGGREGATOR FIX THE FREEAING OF THE BACKBONE")
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
 
+    "backbone":"usfm",
     "video_aggregator": "transformer",
-    "backbone":"hico",
 
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_20251218_072156",
     # "resume_run_id":"1n4exk6s",
@@ -75,40 +74,22 @@ CFG: Dict[str, Any] = {
     "backbone_learning_rate": 5e-6,
     "weight_decay": 0.01,
 
-    # TODO: make it dependent on the backbone
-    "freeze_backbone": 3, # 0 for dont freeze, 1 for freeze, 2 linear probing then full finetuning, 2 linear probing and partial finetuning
-    "probing_epochs":5,
-
-    # TODO: dependent on video aggregator
-    "average_and_concat" : True, 
+    "probing_epochs":3,
 
     "seed": 42,
     "print_every": 50,
-    "patience": 10,      
-    "optimizer": "adamw",   # or "sgd"
+    "patience": 20,      
+    "optimizer": "adamw",  
 
     "label_smoothing":0.1,
 
-    # TODO: make dependant on video aggregator
-    "embedding_dim": 256,
-    "nhead": 1,
-    "num_layers": 1,        
-    "dim_feedforward": 512,
-    "dropout": 0.5,
-    # DEPENDENT ON BACKBONE
-    "state_dict_path": state_dict_path_dir,
+    "embedding_dim": 512,
     "save_dir": save_dir,
 }
 
 
-WANDB_KEYS = [
-    "average_and_concat","backbone","backbone_learning_rate", "dim_feedforward","dropout",
-    "embedding_dim","epochs","freeze_backbone","label_smoothing", "learning_rate","max_len","video_aggregator",
-    "nhead","num_classes","num_layers","num_workers","optimizer","probing_epochs","splits_dir",
-    "weight_decay"
-]
+WANDB_KEYS = ["backbone","video_aggregator"]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
-
 
 
 # =========================
@@ -233,10 +214,11 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"{cfg['n_splits']}_fold_{cfg['model']}_{cfg['backbone']}_{'frozen' if cfg['freeze_backbone'] else 'unfrozen'}_{timestamp}"
+    run_name = f"baselines_{cfg['backbone']}_{cfg['video_aggregator']}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split('/')[-1]
+
     exp_name = run_name
 
     # exp_name = f"{run_name}_{timestamp}"
@@ -296,8 +278,8 @@ def main():
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
     
-        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],cfg['add_radon'], transform=train_transforms)
-        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],cfg['add_radon'], transform=val_transforms)
+        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms)
+        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],transform=val_transforms)
         print('Train and Val set sizes', len(train_set), len(val_set))
 
         train_loader = DataLoader(
@@ -320,79 +302,48 @@ def main():
         )
         
         # model
-        model = HicoTransfromerRadon()
-    
+        model = Baseline(backbone=cfg['backbone'], video_aggregator=cfg['video_aggregator'])
         model.to(device)
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
-        #TODO: continue from here
-
         # loss / optimizer
-        if not cfg['equal_batches']:
-            labels = train_set.labels
-            present_classes = np.unique(labels)
+        labels = train_set.labels
+        present_classes = np.unique(labels)
 
-            cw_present = compute_class_weight(
-                class_weight="balanced",
-                classes=present_classes,
-                y=np.array(labels),
-            )
+        cw_present = compute_class_weight(
+            class_weight="balanced",
+            classes=present_classes,
+            y=np.array(labels),
+        )
 
-            # expand to full length = num_classes; set 0 for absent classes
-            full_weights = np.zeros(cfg["num_classes"], dtype=np.float32)
-            full_weights[present_classes] = cw_present.astype(np.float32)
+        # expand to full length = num_classes; set 0 for absent classes
+        full_weights = np.zeros(cfg["num_classes"], dtype=np.float32)
+        full_weights[present_classes] = cw_present.astype(np.float32)
 
-            class_weights = full_weights.tolist()
-            class_weights_tensor = torch.tensor(full_weights, dtype=torch.float32, device=device)
-            criterion = nn.CrossEntropyLoss(weight=class_weights_tensor, label_smoothing = cfg['label_smoothing'])
-            print(f"Computed class weights: {class_weights}")
-        else:
-            criterion = nn.CrossEntropyLoss()
+        class_weights = full_weights.tolist()
+        class_weights_tensor = torch.tensor(full_weights, dtype=torch.float32, device=device)
+        print(f"Computed class weights: {class_weights}")
 
+        criterion = nn.CrossEntropyLoss(weight=class_weights_tensor, label_smoothing = cfg['label_smoothing'])
         val_criterion = nn.CrossEntropyLoss()
+
         #  optimzer and scheduler
         bb_params = list(model.image_encoder.parameters())
         rest_params = [p for n, p in model.named_parameters()
                        if not n.startswith("image_encoder")]
         
-        if cfg["freeze_backbone"] == 0:
-            backbone_lr_init = cfg["backbone_learning_rate"]
-        else:
-            # 1,2: frozen entire run; 3,4: probing first then unfreeze later
-            backbone_lr_init = 0.0
-    
-        opt_name = cfg.get("optimizer", "adamw").lower()
-        if opt_name == "sgd":
-            optimizer = optim.SGD(
-                [
-                    {"params": bb_params,   "lr": backbone_lr_init, "weight_decay": cfg["weight_decay"]},
-                    {"params": rest_params, "lr": cfg["learning_rate"], "weight_decay": cfg["weight_decay"]},
-                ],
-                momentum=cfg.get("momentum", 0.9),
-                nesterov=cfg.get("nesterov", True),
-            )
+        backbone_lr_init = 0.0
+        optimizer = optim.AdamW(
+            [
+                {"params": bb_params,   "lr": backbone_lr_init, "weight_decay": cfg["weight_decay"]},
+                {"params": rest_params, "lr": cfg["learning_rate"], "weight_decay": cfg["weight_decay"]},
+            ]
+        )
 
-        elif opt_name == "adamw":
-            optimizer = optim.AdamW(
-                [
-                    {"params": bb_params,   "lr": backbone_lr_init, "weight_decay": cfg["weight_decay"]},
-                    {"params": rest_params, "lr": cfg["learning_rate"], "weight_decay": cfg["weight_decay"]},
-                ]
-            )
-
-        # per-step scheduler: warmup -> cosine
-        # total_steps = cfg["epochs"] * max(1, len(train_loader))
-        # warmup_steps = max(1, int(cfg["warmup_ratio"] * total_steps))
-        # main_steps = max(1, total_steps - warmup_steps)
-        # total_steps = cfg["epochs"] * max(1, len(train_loader))
-        # warmup = LinearLR(optimizer, start_factor=1e-3, end_factor=1.0, total_iters=warmup_steps)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
             optimizer,
             T_max=cfg["epochs"],
-            eta_min=cfg["learning_rate"] * 0.1,
-)
-        # scheduler = SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[warmup_steps])
-
+            eta_min=cfg["learning_rate"] * 0.1,)
 
         # --- wandb init ---
         if cfg["use_wandb"]:
@@ -410,6 +361,7 @@ def main():
         best_f1 = float("-inf")
         history = {"train_loss": [], "train_f1": [], "val_loss": [], "val_f1": []}
         epochs_no_improve = 0
+
         if resume_path:
             model.load_state_dict(ckpt["model_state"], strict=False)
             optimizer.load_state_dict(ckpt["optimizer_state"])
@@ -419,14 +371,12 @@ def main():
             best_f1 = max(best_f1, max(history.get("val_f1", [-float("inf")])))
             resume_path = None
 
-
         for epoch in range(start_epoch + 1, cfg["epochs"] + 1):
             print(f"\nEpoch {epoch}/{cfg['epochs']} (lr={optimizer.param_groups[0]['lr']:.2e})")
+
             start = time.time()
             train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, scheduler, device, cfg)
             val_metrics = validate_one_epoch(model, val_loader, val_criterion, device, cfg)
-
-
 
             history["train_loss"].append(train_metrics['loss'])
             history["train_f1"].append(train_metrics['f1_macro'])
@@ -477,12 +427,9 @@ def main():
             
             last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics,train_metrics,cfg["num_classes"], epoch_pass)
 
-            # # optionally sync to wandb cloud
-            # if best_path and cfg["use_wandb"]:
-            #     wandb.save(best_path)
 
-            if cfg['freeze_backbone'] in [3, 4] and epoch == cfg['probing_epochs']:
-                model.enable_full_finetuning(partial_unfreeze = (cfg['freeze_backbone'] == 4))
+            if epoch == cfg['probing_epochs']:
+                model.enable_partial_fituning()
                 optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
             
             # early stopping
@@ -495,12 +442,6 @@ def main():
 
         if cfg["use_wandb"]:
             wandb.finish()
-
-    config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
-    Path(os.path.dirname(config_path)).mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w") as f:
-        json.dump(cfg, f, indent=4)
-    print(f"Config saved to {config_path}")
 
 
 if __name__ == "__main__":
