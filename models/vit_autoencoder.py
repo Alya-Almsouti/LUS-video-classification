@@ -66,13 +66,17 @@ class VisionTransformerAutoencoder(nn.Module):
                  mlp_ratio=4., norm_layer=partial(nn.LayerNorm, eps=1e-6),
                  norm_pix_loss=False,
                  use_cls_token=True,
-                 out_act=None  # set to "sigmoid" if you want outputs in [0,1]
+                 out_act=None,  # set to "sigmoid" if you want outputs in [0,1]
+                 with_decoder=True,
+                 state_dict_path=None
                  ):
         super().__init__()
         self.in_chans = in_chans
         self.norm_pix_loss = norm_pix_loss
         self.use_cls_token = use_cls_token
         self.out_act = out_act
+        self.with_decoder = with_decoder
+
 
         # --- Patch embedding ---
         self.patch_embed = PatchEmbed(img_size, patch_size, in_chans, embed_dim)
@@ -95,27 +99,33 @@ class VisionTransformerAutoencoder(nn.Module):
         ])
         self.norm = norm_layer(embed_dim)
 
-        # --- Decoder ---
-        self.decoder_embed = nn.Linear(embed_dim, decoder_embed_dim, bias=True)
+        # --- Decoder (only if wanted) ---
+        if self.with_decoder:
+            self.decoder_embed = nn.Linear(embed_dim, decoder_embed_dim, bias=True)
 
-        if use_cls_token:
-            self.decoder_pos_embed = nn.Parameter(torch.zeros(1, num_patches + 1, decoder_embed_dim),
-                                                  requires_grad=False)
-        else:
-            self.decoder_pos_embed = nn.Parameter(torch.zeros(1, num_patches, decoder_embed_dim),
-                                                  requires_grad=False)
+            if use_cls_token:
+                self.decoder_pos_embed = nn.Parameter(torch.zeros(1, num_patches + 1, decoder_embed_dim),
+                                                    requires_grad=False)
+            else:
+                self.decoder_pos_embed = nn.Parameter(torch.zeros(1, num_patches, decoder_embed_dim),
+                                                    requires_grad=False)
 
-        self.decoder_blocks = nn.ModuleList([
-            Block(decoder_embed_dim, decoder_num_heads, mlp_ratio,
-                  qkv_bias=True, norm_layer=norm_layer)
-            for _ in range(decoder_depth)
-        ])
-        self.decoder_norm = norm_layer(decoder_embed_dim)
-
-        # predict pixels per patch
-        self.decoder_pred = nn.Linear(decoder_embed_dim, patch_size**2 * in_chans, bias=True)
+            self.decoder_blocks = nn.ModuleList([
+                Block(decoder_embed_dim, decoder_num_heads, mlp_ratio,
+                    qkv_bias=True, norm_layer=norm_layer)
+                for _ in range(decoder_depth)
+            ])
+            self.decoder_norm = norm_layer(decoder_embed_dim)
+            # predict pixels per patch
+            self.decoder_pred = nn.Linear(decoder_embed_dim, patch_size**2 * in_chans, bias=True)
 
         self.initialize_weights()
+
+        if state_dict_path is not None:
+            self._load_weights(state_dict_path)
+        print('REMOVE FREEZIN')
+        for p in self.parameters():
+            p.requires_grad = False
 
     def initialize_weights(self):
         # sin-cos positional embeddings (frozen)
@@ -125,16 +135,18 @@ class VisionTransformerAutoencoder(nn.Module):
             pos = get_2d_sincos_pos_embed(self.pos_embed.shape[-1], grid_size, cls_token=True)
             self.pos_embed.data.copy_(torch.from_numpy(pos).float().unsqueeze(0))
 
-            dpos = get_2d_sincos_pos_embed(self.decoder_pos_embed.shape[-1], grid_size, cls_token=True)
-            self.decoder_pos_embed.data.copy_(torch.from_numpy(dpos).float().unsqueeze(0))
+            if self.with_decoder:
+                dpos = get_2d_sincos_pos_embed(self.decoder_pos_embed.shape[-1], grid_size, cls_token=True)
+                self.decoder_pos_embed.data.copy_(torch.from_numpy(dpos).float().unsqueeze(0))
 
             nn.init.normal_(self.cls_token, std=.02)
         else:
             pos = get_2d_sincos_pos_embed(self.pos_embed.shape[-1], grid_size, cls_token=False)
             self.pos_embed.data.copy_(torch.from_numpy(pos).float().unsqueeze(0))
 
-            dpos = get_2d_sincos_pos_embed(self.decoder_pos_embed.shape[-1], grid_size, cls_token=False)
-            self.decoder_pos_embed.data.copy_(torch.from_numpy(dpos).float().unsqueeze(0))
+            if self.with_decoder:
+                dpos = get_2d_sincos_pos_embed(self.decoder_pos_embed.shape[-1], grid_size, cls_token=False)
+                self.decoder_pos_embed.data.copy_(torch.from_numpy(dpos).float().unsqueeze(0))
 
         # init patch_embed like linear
         w = self.patch_embed.proj.weight.data
@@ -216,11 +228,41 @@ class VisionTransformerAutoencoder(nn.Module):
         loss = (pred - target) ** 2
         return loss.mean()
 
-    def forward(self, imgs, noisy_imgs):
+    def forward(self, imgs, noisy_imgs=None):
+        if noisy_imgs is None:
+            noisy_imgs = imgs
         latent = self.forward_encoder(noisy_imgs)
+
+        if not self.with_decoder:
+            return latent
         pred = self.forward_decoder(latent)   # [N, L, p*p*C]
         loss = self.forward_loss(imgs, pred)
         return loss, pred
+    
+    def _load_weights(self, state_dict_path):
+        state_dict = torch.load(state_dict_path, map_location="cpu", weights_only=True)
+        if "state_dict" in state_dict and isinstance(state_dict["state_dict"], dict):
+            state_dict = state_dict["state_dict"]
+        if self.with_decoder:
+            # Full model → load everything
+            self.load_state_dict(state_dict, strict=False)
+        else:
+            # Encoder-only → filter out decoder weights
+            enc_sd = {}
+            for k, v in state_dict.items():
+                if k.startswith((
+                    "patch_embed.",
+                    "pos_embed",
+                    "cls_token",
+                    "blocks.",
+                    "norm."
+                )):
+                    enc_sd[k] = v
+
+            self.load_state_dict(enc_sd, strict=False)
+        print('Loaded weights from checkpoint:', state_dict_path)
+
+
 
 
 from types import MethodType
@@ -260,7 +302,7 @@ def enable_attn_capture(model, block_i: int):
 
 if __name__ == "__main__":
     device ="cuda:0"
-    imgs = torch.rand(8, 3, 224, 224).to(device)
+    imgs = torch.rand(1, 3, 224, 224).to(device)
     print("Input images:", imgs.shape)
     model = VisionTransformerAutoencoder(
         img_size=224,
@@ -274,30 +316,33 @@ if __name__ == "__main__":
         decoder_num_heads=16,
         norm_pix_loss=False,
         use_cls_token=True,
-        out_act="sigmoid"   # keep outputs in [0,1]
+        with_decoder=False
     ).to(device)
-    i = 0  # block index you want
-    enable_attn_capture(model, i)
-    print(model)
-    print('attention:', model.blocks[0].attn)
-    num_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    print(f"Trainable parameters: {num_params:,}")
+    with torch.no_grad():
+        latent = model(imgs)
+        print("Latent shape:", latent.shape)
+    # i = 0  # block index you want
+    # enable_attn_capture(model, i)
+    # print(model)
+    # print('attention:', model.blocks[0].attn)
+    # num_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    # print(f"Trainable parameters: {num_params:,}")
     # with torch.no_grad():
-    loss, pred = model(imgs)
+    # loss, pred = model(imgs)
     # attention stored during forward of block i:
-    j = 1
-    attn_full = model.blocks[i].attn.last_attn   # [B, H, T, T]
+    # j = 1
+    # attn_full = model.blocks[i].attn.last_attn   # [B, H, T, T]
     # patch->patch (drop CLS row/col)
-    attn_patch2patch = attn_full[:, j, 1:, 1:]   # [B, L, L] where L=14*14=196
+    # attn_patch2patch = attn_full[:, j, 1:, 1:]   # [B, L, L] where L=14*14=196
     # print(attn_full.shape)
     # print(attn_patch2patch.shape)
     # print(attn_patch2patch)
 
     # print("Loss:", loss.item())
     # print("Pred patches:", pred.shape)
-    recon = model.unpatchify(pred)
-    print(summary(model, input_size=(8, 3, 224, 224)))
+    # recon = model.unpatchify(pred)
+    # print(summary(model, input_size=(8, 3, 224, 224)))
 
-    print("Reconstructed images:", recon.shape)
+    # print("Reconstructed images:", recon.shape)
 
 

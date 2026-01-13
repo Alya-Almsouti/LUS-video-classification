@@ -246,7 +246,10 @@ def build_optimizer(model, cfg):
     bb_params = list(model.encoder.parameters())
     rest_params = [p for n, p in model.named_parameters() if not n.startswith("encoder")]
 
-    backbone_lr = cfg["backbone_learning_rate"] if cfg["freeze_backbone"] == 0 else 0.0
+    if cfg['backbone_learning_rate'] >= 1.0:
+        backbone_lr = 0
+    else:
+        backbone_lr = cfg["backbone_learning_rate"]
 
     param_groups = [
         {"params": bb_params, "lr": backbone_lr, "weight_decay": cfg["weight_decay"]},
@@ -265,27 +268,6 @@ def build_optimizer(model, cfg):
 
     raise ValueError(f"Unknown optimizer: {opt_name}")
 
-    bb_params = list(model.seg_model.encoder.parameters())
-    rest_params = [p for n, p in model.named_parameters() if not n.startswith("seg_model.encoder")]
-
-    backbone_lr = cfg["backbone_learning_rate"] if cfg["freeze_backbone"] == 0 else 0.0
-
-    param_groups = [
-        {"params": bb_params, "lr": backbone_lr, "weight_decay": cfg["weight_decay"]},
-        {"params": rest_params, "lr": cfg["learning_rate"], "weight_decay": cfg["weight_decay"]},
-    ]
-
-    opt_name = cfg.get("optimizer", "adamw").lower()
-    if opt_name == "sgd":
-        return optim.SGD(
-            param_groups,
-            momentum=cfg.get("momentum", 0.9),
-            nesterov=cfg.get("nesterov", True),
-        )
-    if opt_name == "adamw":
-        return optim.AdamW(param_groups)
-
-    raise ValueError(f"Unknown optimizer: {opt_name}")
 
 def build_scheduler(optimizer, cfg):
     return torch.optim.lr_scheduler.CosineAnnealingLR(

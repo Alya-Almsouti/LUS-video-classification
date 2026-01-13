@@ -24,6 +24,8 @@ from models.multitask_model import YNetVideoModel
 from utils.core import set_seed, count_trainable_params, save_checkpoint, save_stats_on_val_train_metrics
 from utils.train import train_one_epoch, validate_one_epoch, build_loaders, configure_mask_df, build_optimizer, build_scheduler
 
+from models.autoencoder_downstream import DAE_Downstream 
+
 import argparse
 
 # =========================
@@ -41,12 +43,12 @@ base_checkpoints_path =''
 if HPC == "True":
     save_dir = "/l/users/alya.almsouti/checkpoints"
     dataset_root_dir = "/l/users/alya.almsouti/lungus_dataset/"
-    base_checkpoints_path = '/l/users/alya.almsouti'
+    base_checkpoints_path = '/l/users/alya.almsouti/'
     print("inside")
 
 CFG: Dict[str, Any] = {
     "use_wandb": True,
-    "project": "multitask",
+    "project": "dae_downstream", #multitask
 
     "backbone": "resnet18",
     "video_aggregator": "transformer",
@@ -55,28 +57,31 @@ CFG: Dict[str, Any] = {
     "average_and_concat": True,
 
     "seg_loss_weight": 0,
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_20260109_220615",
+    # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
 
     # "note": "removed frame projection for attention after encoder",
 
     "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy_new/5_fold/4_Classes",
     "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
     "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
+
     "n_splits": 5,
-    "img_size": 256,
+    "img_size": 224,
     "num_classes": 4,
-    "max_len": 50,
+    "max_len": 150,
 
     "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
-    "batch_size": 4,
-    "equal_batches": True,
+    "batch_size": 2,
+    "equal_batches": False,
     "target_per_epoch": 100,
     "num_workers": 2,
 
+
     "learning_rate": 1e-5,
-    "backbone_learning_rate": 1e-5,
-    "freeze_backbone": 0,
+    "backbone_learning_rate": 5e-6,
+    "freeze_backbone": 2,
     "weight_decay": 0.005,
     "probing_epochs": 3,
     "label_smoothing": 0.1,
@@ -95,6 +100,15 @@ CFG: Dict[str, Any] = {
 
     "save_dir": save_dir,
 }
+if CFG['project']=='dae_downstream':
+    WANDB_KEYS = [
+        "backbone_learning_rate", "batch_size", "device",
+        "dim_feedforward", "dropout", "embedding_dim", "epochs", "equal_batches",
+        "freeze_backbone", "label_smoothing", "learning_rate", "max_len", "momentum",
+        "nesterov", "nhead", "num_classes", "num_layers", "num_workers",
+        "optimizer", "probing_epochs", "seg_loss_weight", "splits_dir",
+        "target_per_epoch", "video_aggregator", "weight_decay", "with_decoder_branch",
+    ]
 
 WANDB_KEYS = [
     "average_and_concat", "backbone", "backbone_learning_rate", "batch_size", "device",
@@ -130,19 +144,30 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
         pretrained_model_state_path = f"{cfg['pretrained_model_path']}/fold_{fold}/best.pt"
 
     # Model Loading
-    model = YNetVideoModel(
-        feat_dim=cfg["embedding_dim"],
-        num_classes=cfg["num_classes"],
-        encoder_name=cfg["backbone"],
-        nhead=cfg["nhead"],
-        num_transformer_layers=cfg["num_layers"],
-        dim_feedforward=cfg["dim_feedforward"],
-        average_and_concat=cfg["average_and_concat"],
-        state_dict_path=pretrained_model_state_path,
-        with_decoder_branch=cfg["with_decoder_branch"],
-        video_aggregator=cfg["video_aggregator"],
-        use_masks=masks
-    ).to(device)
+    if cfg['project']=='dae_downstream':
+        model = DAE_Downstream(feat_dim=cfg["embedding_dim"],
+                               num_classes=cfg["num_classes"],
+                               nhead=cfg["nhead"],
+                               img_size=cfg["img_size"],
+                               freeze_backbone=cfg["freeze_backbone"],
+                               num_transformer_layers=cfg["num_layers"],
+                               dim_feedforward=cfg["dim_feedforward"],
+                               average_and_concat=cfg["average_and_concat"],
+                               state_dict_path=pretrained_model_state_path,)
+    else:
+        model = YNetVideoModel(
+            feat_dim=cfg["embedding_dim"],
+            num_classes=cfg["num_classes"],
+            encoder_name=cfg["backbone"],
+            nhead=cfg["nhead"],
+            num_transformer_layers=cfg["num_layers"],
+            dim_feedforward=cfg["dim_feedforward"],
+            average_and_concat=cfg["average_and_concat"],
+            state_dict_path=pretrained_model_state_path,
+            with_decoder_branch=cfg["with_decoder_branch"],
+            video_aggregator=cfg["video_aggregator"],
+            use_masks=masks
+        ).to(device)
 
     print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
@@ -245,8 +270,15 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
         )
 
         if cfg["freeze_backbone"] in [2, 3, 4] and epoch == cfg["probing_epochs"]:
-            model.enable_full_finetuning(partial_unfreeze=(cfg["freeze_backbone"] == 4))
+            model.enable_full_finetuning()
             optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
+
+             # RESET scheduler so backbone gets a full cosine
+            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer,
+                T_max=cfg["epochs"] - epoch,
+                eta_min=cfg["learning_rate"] * 0.1,
+            )
 
         if epochs_no_improve >= cfg["patience"]:
             print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
