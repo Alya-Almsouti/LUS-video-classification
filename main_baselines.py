@@ -30,7 +30,7 @@ import torch.nn.functional as F
 # =========================
 # Config
 # =========================
-torch.autograd.set_detect_anomaly(True)
+# torch.autograd.set_detect_anomaly(True)
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -49,11 +49,11 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
 
-    "backbone":"hico",
+    "backbone":"vit_small",
     "video_aggregator": "transformer",
 
-    # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/5_fold_transformer_hico_frozen_20251218_072156",
-    # "resume_run_id":"1n4exk6s",
+    "resume" : f"{save_dir}/baselines_vit_small_transformer",
+    "resume_run_id":"znazni7j",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -258,7 +258,7 @@ def main():
         fold_nums = [int(d.split('_')[1]) for d in fold_dirs]
         start_fold = max(fold_nums) if fold_nums else 0
         ckpt_path = os.path.join(resume_path, f'fold_{start_fold}', 'last.pt')
-        ckpt = torch.load(ckpt_path, map_location=device)
+        ckpt = torch.load(ckpt_path, map_location=device,weights_only=True)
         cfg_old = ckpt.get("cfg", cfg)
         cfg = {**cfg_old, "resume_run_id": cfg["resume_run_id"]}
         print(f"Resuming from: {resume_path} fold: {start_fold} with runname: {run_name} and resume_run id: {cfg['resume_run_id']}" )
