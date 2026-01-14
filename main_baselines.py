@@ -75,7 +75,7 @@ CFG: Dict[str, Any] = {
     "frame_batch_size":256,
 
     # training
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,

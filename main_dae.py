@@ -100,7 +100,7 @@ CFG: Dict[str, Any] = {
 
 # print("CHANGE EPOCHS")
 WANDB_KEYS = [
-    "batch_size","device","epochs", "learning_rate","optimizer","weight_decay","videos_used","random_noise"
+    "batch_size","device","epochs", "learning_rate","optimizer","weight_decay","videos_used","random_noise","use_masks_loss"
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
@@ -690,8 +690,8 @@ def main():
     splits_csv = pd.read_csv(cfg['splits_dir'])
     folds = len(splits_csv['split'].unique())
 
-    
-    for fold in range(0,folds):
+    print("RUN ONLY FINAL FOLD")
+    for fold in range(3,4):
     
         # train_set_ids = mask_paths_df.iloc[train_idx]["patient"].unique().tolist()
         # val_set_ids   = mask_paths_df.iloc[val_idx]["patient"].unique().tolist()
@@ -748,7 +748,7 @@ def main_parallel():
         p.join()
 
 if __name__ == "__main__":
-    import multiprocessing as mp
-    mp.set_start_method("spawn", force=True)
-    main_parallel()
-    # main()
+    # import multiprocessing as mp
+    # mp.set_start_method("spawn", force=True)
+    # main_parallel()
+    main()
