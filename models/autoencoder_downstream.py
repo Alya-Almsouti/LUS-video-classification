@@ -25,7 +25,7 @@ class DAE_Downstream(nn.Module):
 
         if freeze_backbone == 0:
             for name, module in self.encoder.blocks.named_children():
-                if int(name) < 3:
+                if int(name) < 4:
                     for p in module.parameters():
                         p.requires_grad = False
         
@@ -137,8 +137,8 @@ def main():
 
     # forward
     _, logits = model(videos, padding_mask)
-    print("seg_logits.shape:", seg_logits.shape)  # (B, T, num_seg_classes, H, W)
-    # print("logits.shape:", logits.shape)          # (B, num_classes)
+    # print("seg_logits.shape:", seg_logits.shape)  # (B, T, num_seg_classes, H, W)
+    print("logits.shape:", logits.shape)          # (B, num_classes)
 
     # dummy targets & loss
     # classification target
