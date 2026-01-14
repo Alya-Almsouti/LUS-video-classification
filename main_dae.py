@@ -22,7 +22,7 @@ from timm.data.transforms import str_to_pil_interp
 import json
 # --- your modules ---
 from utils.core import *
-from video_datasets.mask_dataset import GroupedVideoDataset
+from video_datasets.mask_dataset import FrameMaskDataset
 from models.vit_autoencoder import VisionTransformerAutoencoder , enable_attn_capture
 import torch.nn.functional as F
 
@@ -377,8 +377,8 @@ def validate_one_epoch(model, loader, device, cfg, epoch: int, recon_vis_dir: st
 def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name, cfg, device, fold, resume_path=None):
     
 
-    train_set = GroupedVideoDataset(train_set_ids,mask_paths_df, transform=train_transforms)
-    val_set = GroupedVideoDataset(val_set_ids,mask_paths_df, transform=val_transforms)
+    train_set = FrameMaskDataset(train_set_ids,mask_paths_df, transform=train_transforms)
+    val_set = FrameMaskDataset(val_set_ids,mask_paths_df, transform=val_transforms)
     print("In FOLD ", fold)
     print('Train and Val set sizes', len(train_set), len(val_set))
 

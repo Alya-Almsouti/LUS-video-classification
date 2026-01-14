@@ -50,19 +50,37 @@ def collate_fn(batch):
 
     return imgs, masks, paths, (points, labels), pt_z_num_id
 
-class GroupedVideoDataset(Dataset):
-    def __init__(self, patients_list, mask_paths_csv,transform=None, get_points = False):
-        self.patient_vid_ids_with_mask_paths = []
-        for row in mask_paths_csv.itertuples(index=False):
-            if row.patient in patients_list:
-                id, mask_path = row.patient_zone_id, row.mask_path
-                self.patient_vid_ids_with_mask_paths.append((id, mask_path))
+class FrameMaskDataset(Dataset):
+    def __init__(self, patients_list, mask_paths_csv,transform=None, get_points = False, labels_df = None):
+        label_map = None
+        if labels_df is not None:
+            label_map = dict(zip(labels_df["Patient_Zone_ID"], labels_df["label"]))
+        out = []
+        for r in mask_paths_csv.itertuples(index=False):
+            if r.patient not in patients_list:
+                continue
+
+            pid = r.patient_zone_id
+            mask_path = r.mask_path
+
+            if label_map is None:
+                label = 0
+            else:
+                # skip if pid doesn't exist in labels
+                label = label_map.get(pid)
+                if label is None:
+                    continue
+
+            out.append((pid, mask_path, label))
+
+        self.patient_vid_ids_with_mask_paths = out
 
         rng = random.Random(42)
         rng.shuffle(self.patient_vid_ids_with_mask_paths)
+        self.labels = [label for _, _, label in self.patient_vid_ids_with_mask_paths]
+
         self.transform = transform
         self.kernel = np.ones((3, 3), np.uint8)
-
         self.get_points = get_points
         if self.get_points:
             json_path = '/l/users/alya.almsouti/lungus_dataset/masks_stuff/annotators_outputs_29-12_2025/merged.json'
@@ -73,7 +91,7 @@ class GroupedVideoDataset(Dataset):
         return len(self.patient_vid_ids_with_mask_paths)
 
     def __getitem__(self, idx):
-        _, mask_path = self.patient_vid_ids_with_mask_paths[idx]
+        _, mask_path, label = self.patient_vid_ids_with_mask_paths[idx]
         mask_num = int(os.path.basename(mask_path).split(".")[0])
         frame_path = os.path.join(os.path.dirname(os.path.dirname(mask_path)), f'frame_{mask_num-1}.jpg')
 
@@ -100,7 +118,7 @@ class GroupedVideoDataset(Dataset):
                 points = get_points(np.array(mask))
             return img, mask, mask_path, points, pt_z_num_id
 
-        return img, mask, mask_path, pt_z_num_id
+        return img, mask, mask_path, pt_z_num_id, label
 
 
        
