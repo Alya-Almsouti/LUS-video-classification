@@ -58,7 +58,7 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
 
-    "backbone":"vit_small",
+    "backbone":"resnet18",
     "video_aggregator": "mean_pooling",
 
     # "resume" : f"{save_dir}/baselines_hico_weighted_pooling",
