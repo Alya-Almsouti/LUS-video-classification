@@ -62,7 +62,7 @@ CFG: Dict[str, Any] = {
 
     # "note": "removed frame projection for attention after encoder",
 
-    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy_new/5_fold/4_Classes",
+    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes",
     "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
     "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
 
@@ -153,7 +153,7 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
                                num_transformer_layers=cfg["num_layers"],
                                dim_feedforward=cfg["dim_feedforward"],
                                average_and_concat=cfg["average_and_concat"],
-                               state_dict_path=pretrained_model_state_path,)
+                               state_dict_path=pretrained_model_state_path,).to(device)
     else:
         model = YNetVideoModel(
             feat_dim=cfg["embedding_dim"],
@@ -367,7 +367,7 @@ def main():
         fold_list = [args.fold]
     else:
         fold_list = list(range(cfg["n_splits"]))
-
+    fold_list = [0]
     # If i want to resume its different idk
     for fold in fold_list:
         train_one_fold(

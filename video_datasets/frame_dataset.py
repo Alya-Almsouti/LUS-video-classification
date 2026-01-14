@@ -25,6 +25,8 @@ class FrameDataset(Dataset):
                 id ,label = row.Patient_Zone_ID, row.label
                 frames_folder = os.listdir(os.path.join(root_dir, *id.split("_")))
                 for frame in frames_folder:
+                    if frame == 'masks':
+                        continue
                     frame_id = int(frame.split(".")[0].split("_")[-1])
                     id_with_frame =f'{id}_{frame_id}'
                     frame_path = os.path.join(root_dir, *id.split("_"), frame)
