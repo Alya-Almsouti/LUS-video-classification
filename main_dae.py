@@ -38,15 +38,20 @@ from queue import Empty
 
 from dotenv import load_dotenv
 load_dotenv()
-HPC = os.getenv("HPC")
-state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
-save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
-dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
+MACHINE = os.getenv("MACHINE")
+# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+save_dir="/data/alyaalmsouti/checkpoints"
+dataset_root_dir="/data/alyaalmsouti/lungus_dataset/"
 
-if HPC == "True":
-    state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
+if MACHINE == "HPC":
+    # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
     dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
+
+elif MACHINE == "machine108":
+    # state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+    save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
+    dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
 
 def ensure_rgb(img):
     return img.convert("RGB") if img.mode != "RGB" else img
