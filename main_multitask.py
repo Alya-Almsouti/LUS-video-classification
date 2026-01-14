@@ -21,7 +21,7 @@ from timm.data.transforms import str_to_pil_interp
 from video_datasets.dataset import GroupedVideoDataset
 from models.multitask_model import YNetVideoModel
 
-from utils.core import set_seed, count_trainable_params, save_checkpoint, save_stats_on_val_train_metrics
+from utils.core import set_seed, count_trainable_params,count_frozen_params, save_checkpoint, save_stats_on_val_train_metrics
 from utils.train import train_one_epoch, validate_one_epoch, build_loaders, configure_mask_df, build_optimizer, build_scheduler
 
 from models.autoencoder_downstream import DAE_Downstream 
@@ -176,6 +176,7 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
         ).to(device)
 
     print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
+    print(f"Frozen params: {count_frozen_params(model)/1e6:.2f}M")
 
     # loss
     if not cfg["equal_batches"]:

@@ -84,8 +84,13 @@ def save_checkpoint(state, is_best: bool, save_dir: str, fold_num:int, exp_name:
     
     return last_path, (best_path if is_best else None)
 
+
 def count_trainable_params(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+def count_frozen_params(model: nn.Module) -> int:
+    return sum(p.numel() for p in model.parameters() if not p.requires_grad)
+
 
 def _metrics_from_preds(all_labels, all_preds, cfg):
     cm = confusion_matrix(all_labels, all_preds, labels=list(range(cfg["num_classes"])))
