@@ -734,7 +734,7 @@ def main_parallel():
         fold_queue.put(fold)
 
     # spawn 1 worker per GPU
-    gpu_ids = [0, 1, 2, 3]  # adjust if needed
+    gpu_ids = [2, 3]  # adjust if needed
     procs = []
     for gpu_id in gpu_ids:
         p = mp.Process(
