@@ -58,7 +58,7 @@ elif MACHINE == "machine108":
 
 CFG: Dict[str, Any] = {
     "use_wandb": True,
-    "project": "baselines", 
+    "project": "temp", 
 
     "backbone":"vit_small",
     "video_aggregator": "majority_vote",
@@ -442,7 +442,7 @@ def validate_one_epoch_frames(model, loader_frames,loader_videos, criterion, dev
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"baselines_{cfg['backbone']}_{cfg['video_aggregator']}"
+    run_name = f"temps_{cfg['backbone']}_{cfg['video_aggregator']}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split('/')[-1]
