@@ -52,9 +52,6 @@ class DAE_Downstream(nn.Module):
             self.attention = nn.Linear(feat_dim, 1)
             self.classifier = nn.Linear(feat_dim, num_classes)
 
-        print('REMOVE FREEZIN')
-        for p in self.parameters():
-            p.requires_grad = False
         
     def enable_full_finetuning(self):
         """Unfreeze encoder"""

@@ -123,9 +123,6 @@ class VisionTransformerAutoencoder(nn.Module):
 
         if state_dict_path is not None:
             self._load_weights(state_dict_path)
-        print('REMOVE FREEZIN')
-        for p in self.parameters():
-            p.requires_grad = False
 
     def initialize_weights(self):
         # sin-cos positional embeddings (frozen)
