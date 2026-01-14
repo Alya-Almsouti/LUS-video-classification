@@ -36,7 +36,7 @@ torch.autograd.set_detect_anomaly(True)
 load_dotenv()
 MACHINE = os.getenv("MACHINE")
 # state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
-base_checkpoints_path = '/data/alyaalmsouti'
+base_checkpoints_path = '/data/alyaalmsouti/'
 save_dir="/data/alyaalmsouti/checkpoints"
 dataset_root_dir="/data/alyaalmsouti/lungus_dataset/"
 
