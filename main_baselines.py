@@ -24,6 +24,7 @@ import json
 from utils.core import *
 from utils.core import _metrics_from_preds
 from video_datasets.dataset import GroupedVideoDataset, collate_videos
+from video_datasets.frame_dataset import FrameDataset
 from models.model_baseline import Baseline
 import torch.nn.functional as F
 
@@ -63,6 +64,7 @@ CFG: Dict[str, Any] = {
     "num_classes":4,
     "max_len" : 150,
     "batch_size": 2,
+    "frame_batch_size":256,
 
     # training
     "device": "cuda" if torch.cuda.is_available() else "cpu",
@@ -108,7 +110,6 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         attn_mask = batch[3].to(device, non_blocking=True)
 
         assert torch.isfinite(images).all(), "NaN/Inf in images"
-        assert labels.dtype == torch.long
         assert 0 <= labels.min() and labels.max() < cfg["num_classes"]
 
         optimizer.zero_grad(set_to_none=True)
@@ -160,6 +161,98 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         "confusion_matrix_norm" : m["confusion_matrix_norm"]
     }
 
+
+def train_one_epoch_frames(model, loader_frames, loader_videos, criterion, optimizer, scheduler, device, cfg):
+    model.train()
+    total_loss = 0.0
+    total_samples = 0
+
+    all_preds, all_labels = [], []
+
+    pbar = tqdm(loader_frames, desc="Train", leave=False)
+
+    for step, batch in enumerate(pbar, 1):
+        images = batch[0].to(device, non_blocking=True)
+        labels = batch[1].to(device, non_blocking=True)
+
+        assert torch.isfinite(images).all(), "NaN/Inf in images"
+        assert labels.dtype == torch.long
+        assert 0 <= labels.min() and labels.max() < cfg["num_classes"]
+
+        optimizer.zero_grad(set_to_none=True)
+
+        logits = model(images)
+        loss = criterion(logits, labels)
+
+        if not torch.isfinite(loss):
+            print("Non-finite loss! Check class weights and logits distribution.")
+            raise SystemExit
+        
+        # backwards
+        loss.backward()
+        optimizer.step()
+
+         # bookkeeping
+        bs = labels.size(0)
+        total_loss += loss.item() * bs
+        total_samples += bs
+
+        if step % cfg["print_every"] == 0:
+            pbar.set_postfix({
+                "loss": f"{total_loss/total_samples:.4f}",
+                "lr": f"{optimizer.param_groups[0]['lr']:.2e}",
+            })
+
+    if scheduler is not None:
+        scheduler.step()
+
+    pbar = tqdm(loader_videos, desc="Train", leave=False)
+    for step, batch in enumerate(pbar, 1):
+        images = batch[0].to(device, non_blocking=True)
+        labels = batch[2].to(device, non_blocking=True)
+        attn_mask = batch[3].to(device, non_blocking=True) # (B, T) 1=valid, 0=pad
+
+        B, T, C, H, W = images.shape
+        images = images.view(B*T, C, H, W)
+        # frame-level logits
+        frame_logits = model(images)                        # (B*T, num_classes)
+        frame_logits = frame_logits.view(B, T, -1)          # (B, T, num_classes)
+
+        # frame predictions
+        frame_preds = frame_logits.argmax(dim=-1)           # (B, T)
+
+        # majority vote per video (ignoring padded frames)
+        # Set padded positions to an invalid class index (e.g., -1)
+        frame_preds_masked = frame_preds.masked_fill(attn_mask == 0, -1)  # (B, T)
+
+        video_preds = []
+        for b in range(B):
+            valid = frame_preds_masked[b]
+            valid = valid[valid != -1]          # keep only real frames
+            video_preds.append(torch.mode(valid).values)
+
+        video_preds = torch.stack(video_preds) 
+
+        all_preds.extend(video_preds.detach().cpu().tolist())
+        all_labels.extend(labels.detach().cpu().tolist())
+
+    indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
+    print('[IN TRAIN] unique predictions: ', np.unique(np.array(all_preds)))
+    print('[IN TRAIN] predictions: ',[all_preds[i] for i in indices])
+    print('[IN TRAIN] labels: ',[all_labels[i] for i in indices])
+
+    epoch_loss = total_loss / max(1, total_samples)
+    m = _metrics_from_preds(all_labels, all_preds, cfg)
+
+    return {
+        "loss": epoch_loss,
+        "balanced_acc": m["balanced_acc"],
+        "f1_macro": m["f1_macro"],
+        "f1_weighted": m["f1_weighted"],
+        "confusion_matrix": m["confusion_matrix"],
+        "confusion_matrix_norm" : m["confusion_matrix_norm"]
+    }
+
 @torch.no_grad()
 def validate_one_epoch(model, loader, criterion, device, cfg):
     model.eval()
@@ -188,6 +281,72 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
         all_labels.extend(labels.detach().cpu().tolist())
 
     epoch_loss = total_loss / max(1, total_samples)
+
+    indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
+    print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
+    print('[IN VAL] predictions: ', [all_preds[i] for i in indices])
+    print('[IN VAL] labels: ', [all_labels[i] for i in indices])
+
+    m = _metrics_from_preds(all_labels, all_preds, cfg)
+    return {
+        "loss": epoch_loss,
+        "balanced_acc": m["balanced_acc"],
+        "f1_macro": m["f1_macro"],
+        "f1_weighted": m["f1_weighted"],
+        "confusion_matrix": m["confusion_matrix"],
+        "confusion_matrix_norm" : m["confusion_matrix_norm"]
+    }
+
+@torch.no_grad()
+def validate_one_epoch_frames(model, loader_frames,loader_videos, criterion, device, cfg):
+    model.eval()
+    total_loss = 0.0
+    total_samples = 0
+
+    all_preds, all_labels = [], []
+
+    pbar = tqdm(loader_frames, desc="Val", leave=False)
+    for batch in pbar:
+        images = batch[0].to(device, non_blocking=True)
+        labels = batch[1].to(device, non_blocking=True)
+
+        logits = model(images)
+        loss = criterion(logits, labels)
+
+        bs = labels.size(0)
+        total_loss += loss.item() * bs
+        total_samples += bs
+    epoch_loss = total_loss / max(1, total_samples)
+
+    pbar = tqdm(loader_videos, desc="Train", leave=False)
+    for step, batch in enumerate(pbar, 1):
+        images = batch[0].to(device, non_blocking=True)
+        labels = batch[2].to(device, non_blocking=True)
+        attn_mask = batch[3].to(device, non_blocking=True) # (B, T) 1=valid, 0=pad
+
+        B, T, C, H, W = images.shape
+        images = images.view(B*T, C, H, W)
+        # frame-level logits
+        frame_logits = model(images)                        # (B*T, num_classes)
+        frame_logits = frame_logits.view(B, T, -1)          # (B, T, num_classes)
+
+        # frame predictions
+        frame_preds = frame_logits.argmax(dim=-1)           # (B, T)
+
+        # majority vote per video (ignoring padded frames)
+        # Set padded positions to an invalid class index (e.g., -1)
+        frame_preds_masked = frame_preds.masked_fill(attn_mask == 0, -1)  # (B, T)
+
+        video_preds = []
+        for b in range(B):
+            valid = frame_preds_masked[b]
+            valid = valid[valid != -1]          # keep only real frames
+            video_preds.append(torch.mode(valid).values)
+
+        video_preds = torch.stack(video_preds) 
+
+        all_preds.extend(video_preds.detach().cpu().tolist())
+        all_labels.extend(labels.detach().cpu().tolist())
 
     indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
     print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
@@ -277,6 +436,28 @@ def main():
     
         train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms)
         val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],transform=val_transforms)
+
+        if cfg['video_aggregator'] == 'majority_vote':
+            train_set_frames = FrameDataset(cfg["frames_root"],train_set_ids,labels_df, transform=train_transforms)
+            val_set_frames = FrameDataset(cfg["frames_root"],val_set_ids,labels_df, transform=val_transforms)
+
+            train_loader_frames = DataLoader(
+                train_set_frames,
+                batch_size=cfg["frame_batch_size"],
+                shuffle=True,
+                num_workers=cfg["num_workers"],
+                pin_memory=True,
+                drop_last=False,
+            )
+            val_loader_frames = DataLoader(
+                val_set_frames,
+                batch_size=cfg["frame_batch_size"],
+                shuffle=False,
+                num_workers=cfg["num_workers"],
+                pin_memory=True,
+                drop_last=False,
+            )
+
         print('Train and Val set sizes', len(train_set), len(val_set))
 
         train_loader = DataLoader(
@@ -375,8 +556,12 @@ def main():
             print(f"\nEpoch {epoch}/{cfg['epochs']} (lr={optimizer.param_groups[0]['lr']:.2e})")
 
             start = time.time()
-            train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, scheduler, device, cfg)
-            val_metrics = validate_one_epoch(model, val_loader, val_criterion, device, cfg)
+            if cfg['video_aggregator'] == 'majority_vote':
+                train_metrics = train_one_epoch_frames(model, train_loader_frames, train_loader, criterion, optimizer, scheduler, device, cfg)
+                val_metrics = validate_one_epoch_frames(model, val_loader_frames, val_loader, val_criterion, device, cfg)
+            else:
+                train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, scheduler, device, cfg)
+                val_metrics = validate_one_epoch(model, val_loader, val_criterion, device, cfg)
 
             history["train_loss"].append(train_metrics['loss'])
             history["train_f1"].append(train_metrics['f1_macro'])

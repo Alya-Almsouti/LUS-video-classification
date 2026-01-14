@@ -79,6 +79,8 @@ class Baseline(nn.Module):
         elif self.video_aggregator == 'weighted_pooling':
             self.attention = nn.Linear(embedding_dim, 1)
             self.head = nn.Linear(embedding_dim, num_classes)
+        elif self.video_aggregator == 'majority_vote':
+            self.head = nn.Linear(embedding_dim, num_classes)
         else:
             print("Video Aggregator method is not defined")
 
@@ -129,23 +131,26 @@ class Baseline(nn.Module):
             for p in self.image_encoder.parameters():
                 p.requires_grad = True
 
-    def forward(self, x, attn_mask):
+    def forward(self, x, attn_mask = None):
         """
-        x: (B, T, C, H, W)
+        x: (B, T, C, H, W) or x:(B, C, H, W) if video_aggregator is majority_vote
         attn_mask: (B, T) with 1=valid, 0=pad
         """
-        B, T, C, H, W = x.shape
+        if self.video_aggregator == 'majority_vote':
+            B, C, H, W = x.shape
+
+        else:
+            B, T, C, H, W = x.shape
+            x = x.view(B * T, C, H, W)
 
         # Encode frames
-        x = x.view(B * T, C, H, W)
         frame_emb = self.image_encoder(x)
 
         # if self.backbone in ["usfm" , 'hico']:
         frame_emb = self.projection_layer(frame_emb)
 
-        frame_emb = frame_emb.view(B, T, -1)  # (B, T, D)
-
         if self.video_aggregator == "transformer":
+            frame_emb = frame_emb.view(B, T, -1)  # (B, T, D)
             z = self.posenc(frame_emb)  # (B, T, D)
 
             cls = self.cls_token.expand(B, 1, -1)  # (B, 1, D)
@@ -162,10 +167,12 @@ class Baseline(nn.Module):
             return self.head(vid_emb)
 
         if self.video_aggregator == "mean_pooling":
+            frame_emb = frame_emb.view(B, T, -1)  # (B, T, D)
             vid_emb = frame_emb.mean(dim=1)
             return self.head(vid_emb)
 
         if self.video_aggregator == "weighted_pooling":
+            frame_emb = frame_emb.view(B, T, -1)  # (B, T, D)
             # attention scores per frame
             attn_logits = self.attention(frame_emb).squeeze(-1)  # (B, T)
 
@@ -176,6 +183,9 @@ class Baseline(nn.Module):
             w = torch.softmax(attn_logits, dim=1).unsqueeze(-1)  # (B, T, 1)
             vid_emb = (w * frame_emb).sum(dim=1)                 # (B, D)
             return self.head(vid_emb)
+
+        if self.video_aggregator == "majority_vote":
+            return self.head(frame_emb)  # (B, num_classes)
 
         raise ValueError(f"Unknown video_aggregator: {self.video_aggregator}")
 
