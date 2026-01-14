@@ -76,6 +76,7 @@ CFG: Dict[str, Any] = {
     "img_size": 224,
     "num_workers":2,
     "batch_size": 64,
+    "random_noise" : True
     # "batch_size": 2,
 
     # training
@@ -99,7 +100,7 @@ CFG: Dict[str, Any] = {
 
 # print("CHANGE EPOCHS")
 WANDB_KEYS = [
-    "batch_size","device","epochs", "learning_rate","optimizer","weight_decay","videos_used"
+    "batch_size","device","epochs", "learning_rate","optimizer","weight_decay","videos_used","random_noise"
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
@@ -117,11 +118,13 @@ def _denorm_img(x: torch.Tensor, mean, std):
     return x.clamp(0, 1)
 
 
-def add_gaussian_noise_in_pixel_space(x_norm, sigma=0.1):
+def add_gaussian_noise_in_pixel_space(x_norm, sigma=0.1, random_noise = False):
     """
     x_norm: [B,3,H,W] normalized with IMAGENET_DEFAULT_MEAN/STD
     returns: normalized noisy tensor
     """
+    if random_noise:
+        sigma = torch.rand(1).item() * sigma
     # 1) denorm -> pixel space [0,1]
     x_pix = _denorm_img(x_norm, IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD)
 
@@ -296,7 +299,7 @@ def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int
     pbar = tqdm(loader, desc="Train", leave=False)
     for step, batch in enumerate(pbar, 1):
         images = batch[0].to(device, non_blocking=True)  # [B,3,H,W]
-        images_noisy = add_gaussian_noise_in_pixel_space(images, sigma=0.1)
+        images_noisy = add_gaussian_noise_in_pixel_space(images, sigma=0.1, random_noise=cfg['random_noise'])
 
         optimizer.zero_grad(set_to_none=True)
 

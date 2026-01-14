@@ -90,10 +90,9 @@ class GroupedVideoDataset(Dataset):
             img, mask = self.transform(img, mask)
             mask = mask[0:1, :, :]
 
+        splits = mask_path.split('/')
+        pt_z_num_id = f'{splits[5]}_{splits[6]}_{mask_num}'
         if self.get_points:
-            splits = mask_path.split('/')
-            mask_num = int(splits[-1].split('.')[0])
-            pt_z_num_id = f'{splits[5]}_{splits[6]}_{mask_num}'
             if pt_z_num_id in self.annotators_dict.keys() and len(self.annotators_dict[pt_z_num_id]['labels']) > 0:
                 points_dict = self.annotators_dict[pt_z_num_id]
                 points = points_dict['points'], points_dict['labels']
@@ -101,7 +100,7 @@ class GroupedVideoDataset(Dataset):
                 points = get_points(np.array(mask))
             return img, mask, mask_path, points, pt_z_num_id
 
-        return img, mask, mask_path
+        return img, mask, mask_path, pt_z_num_id
 
 
        

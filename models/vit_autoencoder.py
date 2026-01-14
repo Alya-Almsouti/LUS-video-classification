@@ -225,7 +225,7 @@ class VisionTransformerAutoencoder(nn.Module):
         loss = (pred - target) ** 2
         return loss.mean()
 
-    def forward(self, imgs, noisy_imgs=None):
+    def forward(self, imgs, noisy_imgs=None, get_latent = False):
         if noisy_imgs is None:
             noisy_imgs = imgs
         latent = self.forward_encoder(noisy_imgs)
@@ -234,6 +234,8 @@ class VisionTransformerAutoencoder(nn.Module):
             return latent
         pred = self.forward_decoder(latent)   # [N, L, p*p*C]
         loss = self.forward_loss(imgs, pred)
+        if get_latent:
+            return pred, latent
         return loss, pred
     
     def _load_weights(self, state_dict_path):

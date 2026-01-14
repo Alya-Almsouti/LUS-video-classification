@@ -59,7 +59,7 @@ CFG: Dict[str, Any] = {
     "project": "baselines", 
 
     "backbone":"resnet18",
-    "video_aggregator": "mean_pooling",
+    "video_aggregator": "majority_vote",
 
     # "resume" : f"{save_dir}/baselines_hico_weighted_pooling",
     # "resume_run_id":"g8ct9r8t",
@@ -493,7 +493,10 @@ def main():
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
         # loss / optimizer
-        labels = train_set.labels
+        if cfg['video_aggregator'] == 'majority_vote':
+            labels = train_set_frames.labels
+        else:
+            labels = train_set.labels
         present_classes = np.unique(labels)
 
         cw_present = compute_class_weight(
