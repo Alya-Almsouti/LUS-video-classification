@@ -35,23 +35,31 @@ import torch.nn.functional as F
 
 from dotenv import load_dotenv
 load_dotenv()
-HPC = os.getenv("HPC")
-state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+MACHINE = os.getenv("MACHINE")
+# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+base_checkpoints_path = '/data/alyaalmsouti/'
+save_dir="/data/alyaalmsouti/checkpoints"
+dataset_root_dir="/data/alyaalmsouti/lungus_dataset/"
 
-save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
-dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
-if HPC == "True":
-    state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
+if MACHINE == "HPC":
+    # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
     dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
-    print('inside')
+    base_checkpoints_path = '/l/users/alya.almsouti/'
+
+elif MACHINE == "machine108":
+    # state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+    save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
+    dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
+    base_checkpoints_path =''
+
 
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
 
-    "backbone":"usfm",
-    "video_aggregator": "weighted_pooling",
+    "backbone":"vit_small",
+    "video_aggregator": "mean_pooling",
 
     # "resume" : f"{save_dir}/baselines_hico_weighted_pooling",
     # "resume_run_id":"g8ct9r8t",
@@ -67,7 +75,7 @@ CFG: Dict[str, Any] = {
     "frame_batch_size":256,
 
     # training
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,
