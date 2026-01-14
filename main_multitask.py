@@ -34,17 +34,23 @@ import argparse
 torch.autograd.set_detect_anomaly(True)
 
 load_dotenv()
-HPC = os.getenv("HPC")
+MACHINE = os.getenv("MACHINE")
+# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+base_checkpoints_path = '/data/alyaalmsouti'
+save_dir="/data/alyaalmsouti/checkpoints"
+dataset_root_dir="/data/alyaalmsouti/lungus_dataset/"
 
-state_dict_path_dir = None
-save_dir = "/home/alyaalmsouti/VideoWise/checkpoints"
-dataset_root_dir = "/home/alyaalmsouti/lungus_dataset/"
-base_checkpoints_path =''
-if HPC == "True":
-    save_dir = "/l/users/alya.almsouti/checkpoints"
-    dataset_root_dir = "/l/users/alya.almsouti/lungus_dataset/"
+if MACHINE == "HPC":
+    # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
+    save_dir="/l/users/alya.almsouti/checkpoints"
+    dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
     base_checkpoints_path = '/l/users/alya.almsouti/'
-    print("inside")
+
+elif MACHINE == "machine108":
+    # state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+    save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
+    dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
+    base_checkpoints_path =''
 
 CFG: Dict[str, Any] = {
     "use_wandb": True,
@@ -57,7 +63,7 @@ CFG: Dict[str, Any] = {
     "average_and_concat": True,
 
     "seg_loss_weight": 0,
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_20260109_220615",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_base",
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
 
     # "note": "removed frame projection for attention after encoder",
@@ -70,33 +76,33 @@ CFG: Dict[str, Any] = {
     "img_size": 224,
     "num_classes": 4,
     "max_len": 150,
-
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
-    "epochs": 100,
     "batch_size": 2,
+
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "epochs": 100,
+    "num_workers": 2,
     "equal_batches": False,
     "target_per_epoch": 100,
-    "num_workers": 2,
-
-
     "learning_rate": 1e-5,
     "backbone_learning_rate": 5e-6,
-    "freeze_backbone": 2,
-    "weight_decay": 0.005,
+    "weight_decay": 0.01,
+
     "probing_epochs": 3,
-    "label_smoothing": 0.1,
+    "freeze_backbone": 2,
+
     
     "seed": 42,
-    "patience": 10,
+    "patience": 20,
     "optimizer": "adamw",
+    "label_smoothing": 0.1,
     "momentum": 0.9,
     "nesterov": True,
 
-    "embedding_dim": 256,
-    "nhead": 1,
-    "num_layers": 1,
-    "dim_feedforward": 512,
-    "dropout": 0.25,
+    "embedding_dim": 512,
+    "nhead": 4,
+    "num_layers": 2,
+    "dim_feedforward": 1024,
+    "dropout": 0.3,
 
     "save_dir": save_dir,
 }
@@ -367,7 +373,7 @@ def main():
         fold_list = [args.fold]
     else:
         fold_list = list(range(cfg["n_splits"]))
-    fold_list = [0]
+    # fold_list = [0]
     # If i want to resume its different idk
     for fold in fold_list:
         train_one_fold(
