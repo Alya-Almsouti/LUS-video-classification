@@ -269,7 +269,7 @@ def train_one_epoch_frames(model, loader_frames, loader_videos, criterion, optim
         logits = model(images)
         loss_cls = criterion(logits, labels)
 
-        loss_attn = torch.tensor(0)
+        loss_attn = torch.zeros((), device=device)
 
         if cfg['use_masks_loss']:
             masks = batch[1].to(device, non_blocking=True)
@@ -369,7 +369,7 @@ def validate_one_epoch_frames(model, loader_frames,loader_videos, criterion, dev
         logits = model(images)
         loss_cls = criterion(logits, labels)
 
-        loss_attn = torch.tensor(0)
+        loss_attn = torch.zeros((), device=device)
 
         if cfg['use_masks_loss']:
             masks = batch[1].to(device, non_blocking=True)
@@ -387,7 +387,7 @@ def validate_one_epoch_frames(model, loader_frames,loader_videos, criterion, dev
     cls_epoch_loss = total_cls_loss / max(1, total_samples)
     mask_epoch_loss = total_mask_loss / max(1, total_samples)
 
-    pbar = tqdm(loader_videos, desc="Train", leave=False)
+    pbar = tqdm(loader_videos, desc="Val", leave=False)
     for step, batch in enumerate(pbar, 1):
         images = batch[0].to(device, non_blocking=True)
         labels = batch[2].to(device, non_blocking=True)
@@ -514,11 +514,11 @@ def main():
     with open(config_path, "w") as f:
         json.dump(cfg, f, indent=4)
     print(f"Config saved to {config_path}")
-    mask_attn_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}", "mask_vis")
+    
     best_val_metrics, corresponding_train_metrics = {}, {}
 
     for fold in range(start_fold, cfg["n_splits"]):
-
+        mask_attn_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}", "mask_vis")
         # Video Dataset for validation
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
