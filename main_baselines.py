@@ -59,7 +59,7 @@ CFG: Dict[str, Any] = {
     "project": "baselines", 
 
     "backbone":"vit_small",
-    "video_aggregator": "mean_pooling",
+    "video_aggregator": "majority_vote",
 
     # "resume" : f"{save_dir}/baselines_hico_weighted_pooling",
     # "resume_run_id":"g8ct9r8t",
@@ -75,7 +75,7 @@ CFG: Dict[str, Any] = {
     "frame_batch_size":256,
 
     # training
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,
