@@ -722,7 +722,7 @@ def main_parallel():
 
     # queue folds
     fold_queue = mp.Queue()
-    for fold in range(folds):
+    for fold in range(2, folds):
         fold_queue.put(fold)
 
     # spawn 1 worker per GPU
@@ -740,7 +740,7 @@ def main_parallel():
         p.join()
 
 if __name__ == "__main__":
-    # import multiprocessing as mp
-    # mp.set_start_method("spawn", force=True)
-    # main_parallel()
-    main()
+    import multiprocessing as mp
+    mp.set_start_method("spawn", force=True)
+    main_parallel()
+    # main()
