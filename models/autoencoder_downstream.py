@@ -124,7 +124,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # init model
-    model = DAE_Downstream(embedding_dim=512, num_classes=4, freeze_backbone=0,state_dict_path='/data/alyaalmsouti/checkpoints/dae_pretraining_base/fold_0/best.pt').to(device)
+    model = DAE_Downstream(embedding_dim=512, num_classes=4, state_dict_path='/data/alyaalmsouti/checkpoints/dae_pretraining_base/fold_0/best.pt').to(device)
 
    
     # model.train()
@@ -133,11 +133,12 @@ def main():
     B, T, C, H, W = 2, 150, 3, 224, 224
     videos = torch.randn(B, T, C, H, W, device=device)
     # padding_mask: True == valid frame. here make all frames valid for simplicity.
+    padding_mask = torch.ones(B, T, dtype=torch.bool, device=device)
 
     # forward
     _, logits = model(videos, padding_mask)
-    # print("seg_logits.shape:", seg_logits.shape)  # (B, T, num_seg_classes, H, W)
-    print("logits.shape:", logits.shape)          # (B, num_classes)
+    print("seg_logits.shape:", seg_logits.shape)  # (B, T, num_seg_classes, H, W)
+    # print("logits.shape:", logits.shape)          # (B, num_classes)
 
     # dummy targets & loss
     # classification target
