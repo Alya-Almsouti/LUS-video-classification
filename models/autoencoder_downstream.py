@@ -3,17 +3,16 @@ import torch
 import torch.nn as nn
 import segmentation_models_pytorch as smp
 from models.vit_autoencoder import VisionTransformerAutoencoder
+from models.model_baseline import SinusoidalPositionalEncoding
+from torchinfo import summary
 
-            
 
 class DAE_Downstream(nn.Module):
-    def __init__(self, feat_dim=256, num_classes=4,img_size=224,
-                 nhead=8, num_transformer_layers=2, dim_feedforward=512,
-                 average_and_concat=False, freeze_backbone=0,state_dict_path=None, video_aggregator='transformer'):
+    def __init__(self, embedding_dim=512, num_classes=4,img_size=224,
+                freeze_backbone=0,state_dict_path=None, video_aggregator='transformer'):
         super().__init__()
 
         self.video_aggregator = video_aggregator
-        self.average_and_concat = bool(average_and_concat and video_aggregator == "transformer")
 
         self.encoder = VisionTransformerAutoencoder(img_size=img_size, with_decoder=False,state_dict_path=state_dict_path)
 
@@ -26,37 +25,37 @@ class DAE_Downstream(nn.Module):
 
         if freeze_backbone == 0:
             for name, module in self.encoder.blocks.named_children():
-                if int(name) < 2:
+                if int(name) < 4:
                     for p in module.parameters():
                         p.requires_grad = False
         
         if freeze_backbone in [2, 3, 4]:
             self.linear_probe_layer = nn.Linear(c_enc*2, c_enc*2)
 
-        self.fused_dim = feat_dim
-
         # video aggregation  + classifier
         if self.video_aggregator == "transformer":
-            self.frame_proj = nn.Linear(c_enc * 2, feat_dim)
+            self.frame_proj = nn.Linear(c_enc * 2, embedding_dim)
 
-            self.cls_token = nn.Parameter(torch.zeros(1, 1, self.fused_dim))
-            encoder_layer = nn.TransformerEncoderLayer(
-                d_model=self.fused_dim,
-                nhead=nhead,
+            num_layers, nhead, dim_feedforward, dropout = 2, 4, 1024, 0.3
+
+            self.posenc = SinusoidalPositionalEncoding(embedding_dim)
+            enc_layer = nn.TransformerEncoderLayer(
+                d_model=embedding_dim, nhead=nhead,
                 dim_feedforward=dim_feedforward,
-                batch_first=True,
+                dropout=dropout, batch_first=True,
+                activation="gelu",
             )
-            self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_transformer_layers)
-
-            out_dim = self.fused_dim * 2 if self.average_and_concat else self.fused_dim
-            self.classifier = nn.Linear(out_dim, num_classes)
+            self.transformer = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
+            self.cls_token = nn.Parameter(torch.zeros(1, 1, embedding_dim))
+            self.norm = nn.LayerNorm(embedding_dim*2)
+            self.classifier = nn.Linear(embedding_dim*2, num_classes)
         else:
             # attention pooling uses encoder channel dim (no projection)
             # if no projection remove the next and uncomment the one after
-            self.frame_proj = nn.Linear(c_enc * 2, feat_dim)
+            self.frame_proj = nn.Linear(c_enc * 2, embedding_dim)
             # feat_dim= c_enc
-            self.attention = nn.Linear(feat_dim, 1)
-            self.classifier = nn.Linear(feat_dim, num_classes)
+            self.attention = nn.Linear(embedding_dim, 1)
+            self.classifier = nn.Linear(embedding_dim, num_classes)
 
         
     def enable_full_finetuning(self):
@@ -64,10 +63,10 @@ class DAE_Downstream(nn.Module):
         for p in self.encoder.parameters():
             p.requires_grad = True
 
-    def forward(self, videos, padding_mask):
+    def forward(self, videos, attn_mask):
         """
         videos: (B, T, C, H, W)
-        padding_mask: (B, T) bool, True == valid
+        attn_mask: (B, T) bool, True == valid
         returns: (seg_logits or None, logits)
         """
         B, T, C, H, W = videos.shape
@@ -93,34 +92,26 @@ class DAE_Downstream(nn.Module):
         frame_emb = self.frame_proj(frame_emb)  # (B*T, feat_dim)
 
         if self.video_aggregator == "transformer":
-            frame_emb = frame_emb.view(B, T, -1)          # (B, T, D)
+            frame_emb = frame_emb.view(B, T, -1)  # (B, T, D)
+            z = self.posenc(frame_emb)  # (B, T, D)
 
-            cls = self.cls_token.expand(B, 1, frame_emb.size(-1))  # (B, 1, D)
+            cls = self.cls_token.expand(B, 1, -1)  # (B, 1, D)
+            z = torch.cat([cls, z], dim=1)         # (B, T+1, D)
 
-            seq = torch.cat([cls, frame_emb], dim=1)  # (B, T+1, D)
+            key_padding_mask = (attn_mask == 0)    # (B, T) True=pad
+            cls_pad = torch.zeros(B, 1, dtype=torch.bool, device=attn_mask.device)
+            key_padding_mask = torch.cat([cls_pad, key_padding_mask], dim=1)  # (B, T+1)
 
-            cls_valid = torch.ones(B, 1, dtype=padding_mask.dtype, device=padding_mask.device)  # (B, 1)
-            combined_valid = torch.cat([cls_valid, padding_mask], dim=1)  # (B, T+1)
-            src_key_padding_mask = ~combined_valid  # True == padded
+            z = self.transformer(z, src_key_padding_mask=key_padding_mask)    # (B, T+1, D)
 
-            transformed = self.transformer(seq, src_key_padding_mask=src_key_padding_mask)  # (B, T+1, D)
-
-            cls_out = transformed[:, 0, :]  # (B, D)
-
-            if self.average_and_concat:
-                frame_outputs = transformed[:, 1:, :]   # (B, T, D)
-                valid_mask = padding_mask.float().unsqueeze(-1)  # (B, T, 1)
-                summed = (frame_outputs * valid_mask).sum(dim=1) # (B, D)
-                counts = valid_mask.sum(dim=1).clamp(min=1.0)    # (B, 1)
-                avg_frames = summed / counts                      # (B, D)
-                cls_out = torch.cat([cls_out, avg_frames], dim=1) # (B, 2D)
-
-            logits = self.classifier(cls_out)
+            vid_emb = torch.cat([z[:, 0], z[:, 1:].mean(dim=1)], dim=-1)
+            vid_emb = self.norm(vid_emb)
+            logits = self.classifier(vid_emb)
 
         else:
             frame_emb = frame_emb.view(B, T, -1)  # (B, T, C_enc)
             attn_logits = self.attention(frame_emb).squeeze(-1)  # (B, T)
-            attn_logits = attn_logits.masked_fill(~padding_mask, float("-inf"))
+            attn_logits = attn_logits.masked_fill(~attn_mask, float("-inf"))
             w = torch.softmax(attn_logits, dim=1).unsqueeze(-1)
             video_emb = (w * frame_emb).sum(dim=1)
             logits = self.classifier(video_emb)
@@ -133,14 +124,15 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # init model
-    model = DAE_Downstream(feat_dim=256, num_classes=4, state_dict_path='/home/alyaalmsouti/VideoWise/checkpoints/dae_20260109_220615/fold_0/best.pt').to(device)
-    model.train()
+    model = DAE_Downstream(embedding_dim=512, num_classes=4, freeze_backbone=0,state_dict_path='/home/alyaalmsouti/VideoWise/checkpoints/dae_pretraining_base/fold_0/best.pt').to(device)
+
+   
+    # model.train()
 
     # dummy input
-    B, T, C, H, W = 2, 5, 3, 224, 224
+    B, T, C, H, W = 2, 150, 3, 224, 224
     videos = torch.randn(B, T, C, H, W, device=device)
     # padding_mask: True == valid frame. here make all frames valid for simplicity.
-    padding_mask = torch.ones(B, T, dtype=torch.bool, device=device)
 
     # forward
     _, logits = model(videos, padding_mask)
@@ -149,15 +141,15 @@ def main():
 
     # dummy targets & loss
     # classification target
-    targets_cls = torch.randint(0, logits.size(1), (B,), device=device, dtype=torch.long)
-    cls_loss = nn.CrossEntropyLoss()(logits, targets_cls)
+    # targets_cls = torch.randint(0, logits.size(1), (B,), device=device, dtype=torch.long)
+    # cls_loss = nn.CrossEntropyLoss()(logits, targets_cls)
 
     # segmentation target (binary for num_seg_classes=1)
     # seg_target = torch.zeros_like(seg_logits, device=device)
     # seg_loss = nn.BCEWithLogitsLoss()(seg_logits, seg_target)
 
-    loss = cls_loss #+ seg_loss
-    print("loss:", loss.item())
+    # loss = cls_loss #+ seg_loss
+    # print("loss:", loss.item())
 
     # backward
     # loss.backward()

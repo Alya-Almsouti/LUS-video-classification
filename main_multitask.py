@@ -151,14 +151,10 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
 
     # Model Loading
     if cfg['project']=='dae_downstream':
-        model = DAE_Downstream(feat_dim=cfg["embedding_dim"],
+        model = DAE_Downstream(embedding_dim=cfg["embedding_dim"],
                                num_classes=cfg["num_classes"],
-                               nhead=cfg["nhead"],
                                img_size=cfg["img_size"],
                                freeze_backbone=cfg["freeze_backbone"],
-                               num_transformer_layers=cfg["num_layers"],
-                               dim_feedforward=cfg["dim_feedforward"],
-                               average_and_concat=cfg["average_and_concat"],
                                state_dict_path=pretrained_model_state_path,).to(device)
     else:
         model = YNetVideoModel(
