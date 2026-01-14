@@ -76,7 +76,7 @@ CFG: Dict[str, Any] = {
     "img_size": 224,
     "num_workers":2,
     "batch_size": 64,
-    "random_noise" : True
+    "random_noise" : True,
     # "batch_size": 2,
 
     # training
