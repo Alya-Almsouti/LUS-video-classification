@@ -25,9 +25,9 @@ class DAE_Downstream(nn.Module):
         
         if freeze_backbone == 0:
             for name, module in self.encoder.blocks.named_children():
-            if int(name) < 5:
-                for p in module.parameters():
-                    p.requires_grad = False
+                if int(name) < 5:
+                    for p in module.parameters():
+                        p.requires_grad = False
 
         if freeze_backbone in [2, 3, 4]:
             self.linear_probe_layer = nn.Linear(c_enc*2, c_enc*2)
