@@ -25,7 +25,7 @@ class DAE_Downstream(nn.Module):
 
         if freeze_backbone == 0:
             for name, module in self.encoder.blocks.named_children():
-                if int(name) < 4:
+                if int(name) < 3:
                     for p in module.parameters():
                         p.requires_grad = False
         
@@ -121,7 +121,7 @@ class DAE_Downstream(nn.Module):
        
 
 def main():
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device("cuda:1")
 
     # init model
     model = DAE_Downstream(embedding_dim=512, num_classes=4, state_dict_path='/data/alyaalmsouti/checkpoints/dae_pretraining_base/fold_0/best.pt').to(device)
