@@ -102,12 +102,12 @@ class DAE_Downstream(nn.Module):
             cls_out = transformed[:, 0, :]  # (B, D)
 
             if self.average_and_concat:
-                frame_outputs = transformed[1:].permute(1, 0, 2)     # (B, T, D)
-                valid_mask = padding_mask.float().unsqueeze(-1)      # (B, T, 1)
-                summed = (frame_outputs * valid_mask).sum(dim=1)
-                counts = valid_mask.sum(dim=1).clamp(min=1.0)
-                avg_frames = summed / counts
-                cls_out = torch.cat([cls_out, avg_frames], dim=1)
+                frame_outputs = transformed[:, 1:, :]   # (B, T, D)
+                valid_mask = padding_mask.float().unsqueeze(-1)  # (B, T, 1)
+                summed = (frame_outputs * valid_mask).sum(dim=1) # (B, D)
+                counts = valid_mask.sum(dim=1).clamp(min=1.0)    # (B, 1)
+                avg_frames = summed / counts                      # (B, D)
+                cls_out = torch.cat([cls_out, avg_frames], dim=1) # (B, 2D)
 
             logits = self.classifier(cls_out)
 
