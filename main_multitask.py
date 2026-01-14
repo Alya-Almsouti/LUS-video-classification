@@ -90,7 +90,6 @@ CFG: Dict[str, Any] = {
     "probing_epochs": 3,
     "freeze_backbone": 0,
 
-    
     "seed": 42,
     "patience": 20,
     "optimizer": "adamw",
