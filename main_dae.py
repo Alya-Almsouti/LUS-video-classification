@@ -730,7 +730,7 @@ def main_parallel():
 
     # queue folds
     fold_queue = mp.Queue()
-    for fold in range(2, folds):
+    for fold in range(0, folds):
         fold_queue.put(fold)
 
     # spawn 1 worker per GPU
