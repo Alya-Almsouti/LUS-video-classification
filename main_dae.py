@@ -74,13 +74,13 @@ CFG: Dict[str, Any] = {
     # "batch_size": 2,
 
     # training
-    'use_masks_loss': None,
-    # "use_masks_loss": {
-    #     "weight": 1.0,
-    #     "heads": (0,1,2,3,4,5),
-    #     "block_index": 1
-    # },
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    # 'use_masks_loss': None,
+    "use_masks_loss": {
+        "weight": 1.0,
+        "heads": (0,1,2,3,4,5),
+        "block_index": 0
+    },
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     # "epochs": 1,
     "learning_rate": 1e-4,
@@ -623,10 +623,10 @@ def main():
     run_name = f"dae_{timestamp}"
     exp_name = run_name
 
-    resume_path = '/home/alyaalmsouti/VideoWise/checkpoints/dae_20260109_220615/fold_1/last.pt'
-    run_name = 'dae_20260109_220615'
-    fold_number = resume_path.split("fold_")[1].split("/")[0]
-    fold_number = int(fold_number)
+    # resume_path = '/home/alyaalmsouti/VideoWise/checkpoints/dae_20260109_220615/fold_1/last.pt'
+    # run_name = 'dae_20260109_220615'
+    # fold_number = resume_path.split("fold_")[1].split("/")[0]
+    # fold_number = int(fold_number)
 
     set_seed(cfg["seed"])
     device = torch.device(cfg["device"])
@@ -683,7 +683,7 @@ def main():
     folds = len(splits_csv['split'].unique())
 
     
-    for fold in range(fold_number,fold_number+1):
+    for fold in range(0,folds):
     
         # train_set_ids = mask_paths_df.iloc[train_idx]["patient"].unique().tolist()
         # val_set_ids   = mask_paths_df.iloc[val_idx]["patient"].unique().tolist()
@@ -695,7 +695,7 @@ def main():
         # print("ReMOVE HERE ALSO")
         # val_set_ids = val_set_ids[:2]
         # train_set_ids = train_set_ids[:2]
-        train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name,cfg, device, fold, resume_path)
+        train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name,cfg, device, fold, None)
 
 
 def main_parallel():

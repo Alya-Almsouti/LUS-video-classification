@@ -49,11 +49,11 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
 
-    "backbone":"vit_small",
-    "video_aggregator": "transformer",
+    "backbone":"usfm",
+    "video_aggregator": "weighted_pooling",
 
-    "resume" : f"{save_dir}/baselines_vit_small_transformer",
-    "resume_run_id":"znazni7j",
+    # "resume" : f"{save_dir}/baselines_hico_weighted_pooling",
+    # "resume_run_id":"g8ct9r8t",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -366,6 +366,9 @@ def main():
             start_epoch = ckpt.get("epoch", 0)
             history = ckpt.get("history", history)
             best_f1 = max(best_f1, max(history.get("val_f1", [-float("inf")])))
+            
+            if start_epoch >  cfg['probing_epochs']:
+                model.enable_partial_fituning()
             resume_path = None
 
         for epoch in range(start_epoch + 1, cfg["epochs"] + 1):
