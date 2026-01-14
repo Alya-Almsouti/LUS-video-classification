@@ -71,7 +71,7 @@ CFG: Dict[str, Any] = {
     # data
     "videos_used":"all_masks", # everything, all_masks :only frames with masks, all_annotated_masks: only frames with annotated masks
     "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
-    'splits_dir': f'{dataset_root_dir}removed_healthy_for_unhealthy_new/5_fold/4_Classes/splits.csv',
+    'splits_dir': f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "img_size": 224,
     "num_workers":2,
