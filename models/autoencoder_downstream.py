@@ -124,7 +124,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # init model
-    model = DAE_Downstream(embedding_dim=512, num_classes=4, freeze_backbone=0,state_dict_path='/home/alyaalmsouti/VideoWise/checkpoints/dae_pretraining_base/fold_0/best.pt').to(device)
+    model = DAE_Downstream(embedding_dim=512, num_classes=4, freeze_backbone=0,state_dict_path='/data/alyaalmsouti/checkpoints/dae_pretraining_base/fold_0/best.pt').to(device)
 
    
     # model.train()
