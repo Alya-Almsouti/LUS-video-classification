@@ -115,15 +115,15 @@ if CFG['project']=='dae_downstream':
         "optimizer", "probing_epochs", "seg_loss_weight", "splits_dir",
         "target_per_epoch", "video_aggregator", "weight_decay", "with_decoder_branch",
     ]
-
-WANDB_KEYS = [
-    "average_and_concat", "backbone", "backbone_learning_rate", "batch_size", "device",
-    "dim_feedforward", "dropout", "embedding_dim", "epochs", "equal_batches",
-    "freeze_backbone", "label_smoothing", "learning_rate", "max_len", "momentum",
-    "nesterov", "nhead", "num_classes", "num_layers", "num_workers",
-    "optimizer", "probing_epochs", "seg_loss_weight", "splits_dir",
-    "target_per_epoch", "video_aggregator", "weight_decay", "with_decoder_branch",
-]
+else:
+    WANDB_KEYS = [
+        "average_and_concat", "backbone", "backbone_learning_rate", "batch_size", "device",
+        "dim_feedforward", "dropout", "embedding_dim", "epochs", "equal_batches",
+        "freeze_backbone", "label_smoothing", "learning_rate", "max_len", "momentum",
+        "nesterov", "nhead", "num_classes", "num_layers", "num_workers",
+        "optimizer", "probing_epochs", "seg_loss_weight", "splits_dir",
+        "target_per_epoch", "video_aggregator", "weight_decay", "with_decoder_branch",
+    ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
 
@@ -269,7 +269,7 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
         else:
             epochs_no_improve += 1
 
-        epoch_pass = epoch if (HPC == "True" and epoch in [1, 5, 10, 30]) else None
+        epoch_pass = None
         save_checkpoint(
             state, is_best, cfg["save_dir"], fold, exp_name,
             val_metrics, train_metrics, cfg["num_classes"], epoch_pass
