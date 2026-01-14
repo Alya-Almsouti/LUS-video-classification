@@ -68,7 +68,7 @@ CFG: Dict[str, Any] = {
 
     # "note": "removed frame projection for attention after encoder",
 
-    "splits_dir": f"{dataset_root_dir}removed_healthy_for_unhealthy_new/5_fold/4_Classes",
+    "splits_dir": f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes",
     "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
     "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
 
