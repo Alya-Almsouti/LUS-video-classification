@@ -88,9 +88,8 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": 2,
+    "freeze_backbone": 0,
 
-    
     "seed": 42,
     "patience": 20,
     "optimizer": "adamw",
@@ -242,7 +241,8 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
                 "epoch": epoch,
                 **{f"train/{k}": v for k, v in train_metrics.items() if k not in ["confusion_matrix", "confusion_matrix_norm"]},
                 **{f"val/{k}": v for k, v in val_metrics.items() if k not in ["confusion_matrix", "confusion_matrix_norm"]},
-                "lr": optimizer.param_groups[0]["lr"],
+                "backbone_lr": optimizer.param_groups[0]["lr"],
+                "lr": optimizer.param_groups[1]["lr"],
             })
 
         state = {
