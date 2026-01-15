@@ -74,7 +74,7 @@ CFG: Dict[str, Any] = {
     "img_size": 224,
     "num_classes":4,
     "max_len" : 150,
-    "batch_size": 2,
+    "batch_size": 1,
     "frame_batch_size":64,
 
     "use_masks_loss": {
@@ -572,6 +572,7 @@ def main():
         if cfg['use_masks_loss'] is not None:
             enable_attn_capture(model.image_encoder, cfg['use_masks_loss']['block_index'])
         if cfg['freeze_backbone'] == 0:
+            print('Full UNFREEZE')
             model.enable_partial_fituning()
         model.to(device)
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
