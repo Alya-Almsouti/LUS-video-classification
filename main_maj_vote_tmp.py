@@ -84,7 +84,7 @@ CFG: Dict[str, Any] = {
     },
 
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,
