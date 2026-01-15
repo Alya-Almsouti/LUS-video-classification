@@ -53,7 +53,7 @@ elif MACHINE == "machine108":
     dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
     base_checkpoints_path =''
 
-
+print("CHANGE BATCH SIZE BACK TO @")
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
@@ -61,8 +61,8 @@ CFG: Dict[str, Any] = {
     "backbone":"vit_small",
     "video_aggregator": "majority_vote",
 
-    "resume" : f"{save_dir}/baselines_vit_small_majority_vote",
-    "resume_run_id":"qe8uw3jv",
+    # "resume" : f"{save_dir}/baselines_vit_small_majority_vote",
+    # "resume_run_id":"qe8uw3jv",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -71,11 +71,11 @@ CFG: Dict[str, Any] = {
     "img_size": 224,
     "num_classes":4,
     "max_len" : 150,
-    "batch_size": 2,
-    "frame_batch_size":256,
+    "batch_size": 1,
+    "frame_batch_size":64,
 
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,
@@ -215,34 +215,35 @@ def train_one_epoch_frames(model, loader_frames, loader_videos, criterion, optim
         scheduler.step()
 
     pbar = tqdm(loader_videos, desc="Train", leave=False)
-    for step, batch in enumerate(pbar, 1):
-        images = batch[0].to(device, non_blocking=True)
-        labels = batch[2].to(device, non_blocking=True)
-        attn_mask = batch[3].to(device, non_blocking=True) # (B, T) 1=valid, 0=pad
+    with torch.no_grad():
+        for step, batch in enumerate(pbar, 1):
+            images = batch[0].to(device, non_blocking=True)
+            labels = batch[2].to(device, non_blocking=True)
+            attn_mask = batch[3].to(device, non_blocking=True) # (B, T) 1=valid, 0=pad
 
-        B, T, C, H, W = images.shape
-        images = images.view(B*T, C, H, W)
-        # frame-level logits
-        frame_logits = model(images)                        # (B*T, num_classes)
-        frame_logits = frame_logits.view(B, T, -1)          # (B, T, num_classes)
+            B, T, C, H, W = images.shape
+            images = images.view(B*T, C, H, W)
+            # frame-level logits
+            frame_logits = model(images)                        # (B*T, num_classes)
+            frame_logits = frame_logits.view(B, T, -1)          # (B, T, num_classes)
 
-        # frame predictions
-        frame_preds = frame_logits.argmax(dim=-1)           # (B, T)
+            # frame predictions
+            frame_preds = frame_logits.argmax(dim=-1)           # (B, T)
 
-        # majority vote per video (ignoring padded frames)
-        # Set padded positions to an invalid class index (e.g., -1)
-        frame_preds_masked = frame_preds.masked_fill(attn_mask == 0, -1)  # (B, T)
+            # majority vote per video (ignoring padded frames)
+            # Set padded positions to an invalid class index (e.g., -1)
+            frame_preds_masked = frame_preds.masked_fill(attn_mask == 0, -1)  # (B, T)
 
-        video_preds = []
-        for b in range(B):
-            valid = frame_preds_masked[b]
-            valid = valid[valid != -1]          # keep only real frames
-            video_preds.append(torch.mode(valid).values)
+            video_preds = []
+            for b in range(B):
+                valid = frame_preds_masked[b]
+                valid = valid[valid != -1]          # keep only real frames
+                video_preds.append(torch.mode(valid).values)
 
-        video_preds = torch.stack(video_preds) 
+            video_preds = torch.stack(video_preds) 
 
-        all_preds.extend(video_preds.detach().cpu().tolist())
-        all_labels.extend(labels.detach().cpu().tolist())
+            all_preds.extend(video_preds.detach().cpu().tolist())
+            all_labels.extend(labels.detach().cpu().tolist())
 
     indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
     print('[IN TRAIN] unique predictions: ', np.unique(np.array(all_preds)))
@@ -326,7 +327,7 @@ def validate_one_epoch_frames(model, loader_frames,loader_videos, criterion, dev
         total_samples += bs
     epoch_loss = total_loss / max(1, total_samples)
 
-    pbar = tqdm(loader_videos, desc="Train", leave=False)
+    pbar = tqdm(loader_videos, desc="Val", leave=False)
     for step, batch in enumerate(pbar, 1):
         images = batch[0].to(device, non_blocking=True)
         labels = batch[2].to(device, non_blocking=True)
