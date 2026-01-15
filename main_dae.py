@@ -86,7 +86,7 @@ CFG: Dict[str, Any] = {
         "heads": (0,1,2,3,4,5),
         "block_index": 0
     },
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     # "epochs": 1,
     "learning_rate": 1e-4,
@@ -690,8 +690,8 @@ def main():
     splits_csv = pd.read_csv(cfg['splits_dir'])
     folds = len(splits_csv['split'].unique())
 
-    print("RUN ONLY FIRST FOLD")
-    for fold in range(0,1):
+    print("RUN ONLY SECOND FOLD")
+    for fold in range(1,2):
         print('FOLD', fold)
         # train_set_ids = mask_paths_df.iloc[train_idx]["patient"].unique().tolist()
         # val_set_ids   = mask_paths_df.iloc[val_idx]["patient"].unique().tolist()
