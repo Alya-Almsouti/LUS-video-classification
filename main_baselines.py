@@ -59,10 +59,10 @@ CFG: Dict[str, Any] = {
     "project": "baselines", 
 
     "backbone":"vit_small",
-    "video_aggregator": "transformer",
+    "video_aggregator": "majority_vote",
 
-    # "resume" : f"{save_dir}/baselines_vit_small_majority_vote",
-    # "resume_run_id":"qe8uw3jv",
+    "resume" : f"{save_dir}/baselines_vit_small_majority_vote",
+    "resume_run_id":"ubkjlp1s",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -438,9 +438,7 @@ def main():
     print(f"Config saved to {config_path}")
 
     best_val_metrics, corresponding_train_metrics = {}, {}
-    print("ONLY FOLD 1: REMOVE THIS LATER")
-    # for fold in range(start_fold, cfg["n_splits"]):
-    for fold in range(1, 2):
+    for fold in range(start_fold, cfg["n_splits"]):
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
     
