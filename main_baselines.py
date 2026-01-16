@@ -53,7 +53,7 @@ elif MACHINE == "machine108":
     dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
     base_checkpoints_path =''
 
-
+print("CHANGE BATCH SIZE BACK TO @")
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
@@ -71,11 +71,11 @@ CFG: Dict[str, Any] = {
     "img_size": 224,
     "num_classes":4,
     "max_len" : 150,
-    "batch_size": 2,
-    "frame_batch_size":256,
+    "batch_size": 1,
+    "frame_batch_size":64,
 
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,
@@ -327,7 +327,7 @@ def validate_one_epoch_frames(model, loader_frames,loader_videos, criterion, dev
         total_samples += bs
     epoch_loss = total_loss / max(1, total_samples)
 
-    pbar = tqdm(loader_videos, desc="Train", leave=False)
+    pbar = tqdm(loader_videos, desc="Val", leave=False)
     for step, batch in enumerate(pbar, 1):
         images = batch[0].to(device, non_blocking=True)
         labels = batch[2].to(device, non_blocking=True)
