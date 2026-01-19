@@ -78,7 +78,7 @@ CFG: Dict[str, Any] = {
     "frame_batch_size":64,
 
     "use_masks_loss": {
-        "weight": 1.0,
+        "weight": 4.0,
         "heads": (0,1,2,3,4,5),
         "block_index": 0
     },
@@ -145,7 +145,7 @@ def attn_multihead_side_dilation_loss(
     heads=(0,1,2,3),
     dilate_every = 2, 
     thr=0.1,
-    eps=0.3,
+    eps=0.1,
     high=1.0,
     low=0.0,
     mask_attn_dir=None,
@@ -300,6 +300,7 @@ def train_one_epoch_frames(model, loader_frames, loader_videos, criterion, optim
         scheduler.step()
 
     pbar = tqdm(loader_videos, desc="Train", leave=False)
+    model.eval()
     with torch.no_grad():
         for step, batch in enumerate(pbar, 1):
             images = batch[0].to(device, non_blocking=True)
