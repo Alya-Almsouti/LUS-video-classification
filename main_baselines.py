@@ -23,7 +23,7 @@ import json
 # --- your modules ---
 from utils.core import *
 from utils.core import _metrics_from_preds
-from video_datasets.dataset import GroupedVideoDataset, collate_videos
+from video_datasets.dataset import GroupedVideoDataset, collate_videos, FixedMixStratifiedBatchSampler
 from video_datasets.frame_dataset import FrameDataset
 from models.model_baseline import Baseline
 import torch.nn.functional as F
@@ -53,16 +53,16 @@ elif MACHINE == "machine108":
     dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
     base_checkpoints_path =''
 
-print("CHANGE BATCH SIZE BACK TO @")
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
 
     "backbone":"vit_small",
-    "video_aggregator": "majority_vote",
+    "video_aggregator": "transformer",
+    "hierarchical" : True,
 
-    "resume" : f"{save_dir}/baselines_vit_small_majority_vote",
-    "resume_run_id":"ubkjlp1s",
+    # "resume" : f"{save_dir}/baselines_vit_small_majority_vote",
+    # "resume_run_id":"ubkjlp1s",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -70,8 +70,11 @@ CFG: Dict[str, Any] = {
     "n_splits" : 5,
     "img_size": 224,
     "num_classes":4,
-    "max_len" : 150,
-    "batch_size": 1,
+
+    "equal_batches":True,
+    "target_per_epoch":100,
+    "max_len" : 50,
+    "batch_size": 8,
     "frame_batch_size":64,
 
     # training
@@ -95,14 +98,45 @@ CFG: Dict[str, Any] = {
     "save_dir": save_dir,
 }
 
+# define global critertion if hierarchical
+if CFG['hierarchical']:
+    binary_criterion, subtype_criterion = None, None
 
-WANDB_KEYS = ["backbone","video_aggregator"]
+WANDB_KEYS = ["backbone","video_aggregator","equal_batches", "hierarchical"]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
 
 # =========================
 # Train / Val loops
 # =========================
+def get_hierarchical_loss_and_pred(out, labels):
+    logits_binary, logits_subtype = out  # (B, 2), (B, 3)
+    # binary target: 0 = healthy, 1 = unhealthy
+    is_unhealthy = (labels != 0).long()
+    loss_binary = binary_criterion(logits_binary, is_unhealthy)
+    # subtype loss only on unhealthy samples
+    mask_unhealthy = is_unhealthy == 1
+    if mask_unhealthy.any():
+        subtype_labels = labels[mask_unhealthy] - 1  # 1,2,3 -> 0,1,2
+        loss_subtype = subtype_criterion(
+            logits_subtype[mask_unhealthy], subtype_labels
+        )
+    else:
+        loss_subtype = torch.tensor(0.0, device=labels.device)
+    alpha_binary, alpha_subtype = 1.5, 1
+    loss = alpha_binary*loss_binary + alpha_subtype * loss_subtype
+
+    with torch.no_grad():
+        pred_binary = logits_binary.argmax(dim=1)   # 0 or 1
+        pred_subtype = logits_subtype.argmax(dim=1) # 0,1,2
+        preds = torch.where(
+            pred_binary == 0,
+            torch.zeros_like(pred_binary),  # healthy -> 0
+            pred_subtype + 1                # unhealthy -> 1,2,3
+        )
+    return loss, preds
+
+
 def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg):
     model.train()
     total_loss = 0.0
@@ -123,9 +157,13 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
         optimizer.zero_grad(set_to_none=True)
 
         logits = model(images, attn_mask)
-        loss = criterion(logits, labels)
 
-        preds = logits.argmax(dim=1)
+        if cfg['hierarchical']:
+            loss, preds = get_hierarchical_loss_and_pred(logits, labels)
+
+        else:
+            loss = criterion(logits, labels)
+            preds = logits.argmax(dim=1)
 
         if not torch.isfinite(loss):
             print("Non-finite loss! Check class weights and logits distribution.")
@@ -277,10 +315,13 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
         attn_mask = batch[3].to(device, non_blocking=True)
 
         logits = model(images, attn_mask)
-        loss = criterion(logits, labels)
 
-
-        preds = logits.argmax(dim=1)
+        if cfg['hierarchical']:
+            loss, preds = get_hierarchical_loss_and_pred(logits, labels)
+            
+        else:
+            loss = criterion(logits, labels)
+            preds = logits.argmax(dim=1)
 
         bs = labels.size(0)
         total_loss += loss.item() * bs
@@ -372,6 +413,48 @@ def validate_one_epoch_frames(model, loader_frames,loader_videos, criterion, dev
         "confusion_matrix_norm" : m["confusion_matrix_norm"]
     }
 
+# =========================
+# Helpers
+# =========================
+
+def getDataLoaders(train_set, val_set, cfg):
+    if cfg['equal_batches']:
+        per_batch = cfg['batch_size'] // cfg['num_classes']
+        batch_sampler = FixedMixStratifiedBatchSampler(
+            labels=train_set.labels, num_classes=cfg['num_classes'],
+            per_batch=per_batch, target=cfg['target_per_epoch'],
+            window_class=0, shuffle_within=True, seed=cfg['seed']
+        )
+        train_loader = DataLoader(
+            train_set,
+            batch_sampler=batch_sampler,  
+            collate_fn=collate_videos,
+            num_workers=cfg['num_workers'],
+            pin_memory=True,
+            drop_last=False,
+        )
+    else:
+        train_loader = DataLoader(
+            train_set,
+            batch_size=cfg["batch_size"],
+            shuffle=True,
+            num_workers=cfg["num_workers"],
+            collate_fn=collate_videos,
+            pin_memory=True,
+            drop_last=False,
+        )
+    val_loader = DataLoader(
+        val_set,
+        batch_size=cfg["batch_size"],
+        shuffle=False,
+        num_workers=cfg["num_workers"],
+        collate_fn=collate_videos,
+        pin_memory=True,
+        drop_last=False,
+    )
+
+    return train_loader, val_loader
+
 
 # =========================
 # Main
@@ -380,6 +463,10 @@ def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_name = f"baselines_{cfg['backbone']}_{cfg['video_aggregator']}"
+    if cfg['equal_batches']:
+        run_name = run_name + '_equalbatches'
+    if cfg['hierarchical']:
+        run_name = run_name + '_hierarchical'
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split('/')[-1]
@@ -467,28 +554,10 @@ def main():
             )
 
         print('Train and Val set sizes', len(train_set), len(val_set))
-
-        train_loader = DataLoader(
-            train_set,
-            batch_size=cfg["batch_size"],
-            shuffle=True,
-            num_workers=cfg["num_workers"],
-            collate_fn=collate_videos,
-            pin_memory=True,
-            drop_last=False,
-        )
-        val_loader = DataLoader(
-            val_set,
-            batch_size=cfg["batch_size"],
-            shuffle=False,
-            num_workers=cfg["num_workers"],
-            collate_fn=collate_videos,
-            pin_memory=True,
-            drop_last=False,
-        )
+        train_loader, val_loader = getDataLoaders(train_set, val_set, cfg)
         
         # model
-        model = Baseline(backbone=cfg['backbone'], video_aggregator=cfg['video_aggregator'])
+        model = Baseline(backbone=cfg['backbone'], video_aggregator=cfg['video_aggregator'], hierarchical=cfg['hierarchical'])
         model.to(device)
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
@@ -513,7 +582,22 @@ def main():
         class_weights_tensor = torch.tensor(full_weights, dtype=torch.float32, device=device)
         print(f"Computed class weights: {class_weights}")
 
-        criterion = nn.CrossEntropyLoss(weight=class_weights_tensor, label_smoothing = cfg['label_smoothing'])
+        if cfg['equal_batches']:
+            criterion = nn.CrossEntropyLoss(label_smoothing = cfg['label_smoothing'])
+        else:
+            criterion = nn.CrossEntropyLoss(weight=class_weights_tensor, label_smoothing = cfg['label_smoothing'])
+
+        if cfg['hierarchical']:
+            global binary_criterion, subtype_criterion
+            if cfg['equal_batches']:
+                class_weights_tensor = torch.full((cfg["num_classes"],), 1.0, device=device)
+            binary_weight = torch.stack([class_weights_tensor[0], class_weights_tensor[1:].mean()])
+            binary_criterion = nn.CrossEntropyLoss(weight = binary_weight, label_smoothing = cfg['label_smoothing'])
+
+            subtype_weight = class_weights_tensor[1:]
+            subtype_criterion = nn.CrossEntropyLoss(weight = subtype_weight, label_smoothing = cfg['label_smoothing'])
+
+
         val_criterion = nn.CrossEntropyLoss()
 
         #  optimzer and scheduler

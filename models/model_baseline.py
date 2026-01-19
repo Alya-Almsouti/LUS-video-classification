@@ -37,13 +37,15 @@ class SinusoidalPositionalEncoding(nn.Module):
 
 
 class Baseline(nn.Module):
-    def __init__(self, backbone='hico', video_aggregator = 'transformer', num_classes = 4, embedding_dim=512):
+    def __init__(self, backbone='hico', video_aggregator = 'transformer', num_classes = 4, embedding_dim=512, hierarchical=False):
         super(Baseline, self).__init__()
 
         self.embedding_dim = embedding_dim
 
         self.backbone=backbone
         self.video_aggregator=video_aggregator
+
+        self.hierarchical = hierarchical
 
         # === IMAGE ENCODER ==============================
         self._init_image_encoder()
@@ -71,9 +73,16 @@ class Baseline(nn.Module):
                 activation="gelu",
             )
             self.transformer = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
-            self.cls_token = nn.Parameter(torch.zeros(1, 1, embedding_dim))
-            self.norm = nn.LayerNorm(embedding_dim*2)
-            self.head = nn.Linear(embedding_dim*2, num_classes)
+
+            if self.hierarchical:
+                self.cls_token = nn.Parameter(torch.zeros(1, 2, embedding_dim))
+                self.head_binary = nn.Linear(embedding_dim*2, 2)   # healthy vs unhealthy
+                self.head_subtype = nn.Linear(embedding_dim*2, 3)  # blines, consolidations, blines+consolidations
+                self.norm = nn.LayerNorm(embedding_dim*2)
+            else:
+                self.cls_token = nn.Parameter(torch.zeros(1, 1, embedding_dim))
+                self.norm = nn.LayerNorm(embedding_dim*2)
+                self.head = nn.Linear(embedding_dim*2, num_classes)
         elif self.video_aggregator == 'mean_pooling':
             self.head = nn.Linear(self.embedding_dim, num_classes)
         elif self.video_aggregator == 'weighted_pooling':
@@ -153,6 +162,29 @@ class Baseline(nn.Module):
             frame_emb = frame_emb.view(B, T, -1)  # (B, T, D)
             z = self.posenc(frame_emb)  # (B, T, D)
 
+            if self.hierarchical:
+                cls_tokens = self.cls_token.expand(B, -1, -1)  # (B, 2, D)
+                z = torch.cat([cls_tokens, z], dim=1)        # (B, T+2, D)
+
+                key_padding_mask = (attn_mask == 0)  # (B, T), True = pad
+                cls_pad = torch.zeros(B, 2, dtype=torch.bool, device=attn_mask.device)
+                key_padding_mask = torch.cat([cls_pad, key_padding_mask], dim=1)  # (B, T+2)
+
+                z = self.transformer(z, src_key_padding_mask=key_padding_mask)    # (B, T+2, D)
+
+                # split out the CLS embeddings
+                cls_binary = z[:, 0, :]     # (B, D)
+                cls_subtype = z[:, 1, :]    # (B, D)
+                frame_tokens = z[:, 2:, :]  # (B, T, D),
+
+                base_repr = frame_tokens.mean(dim=1)  # (B, D)
+                emb_binary = self.norm(torch.cat([cls_binary, base_repr], dim=-1))
+                emb_subtype = self.norm(torch.cat([cls_subtype, base_repr], dim=-1))
+
+                logits_binary = self.head_binary(emb_binary)     # (B, 2)
+                logits_subtype = self.head_subtype(emb_subtype)  # (B, 3)
+                return logits_binary, logits_subtype
+            
             cls = self.cls_token.expand(B, 1, -1)  # (B, 1, D)
             z = torch.cat([cls, z], dim=1)         # (B, T+1, D)
 
