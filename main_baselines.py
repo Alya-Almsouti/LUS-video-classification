@@ -59,10 +59,10 @@ CFG: Dict[str, Any] = {
 
     "backbone":"vit_small",
     "video_aggregator": "transformer",
-    "hierarchical" : True,
+    "hierarchical" : False,
 
-    # "resume" : f"{save_dir}/baselines_vit_small_majority_vote",
-    # "resume_run_id":"ubkjlp1s",
+    "resume" : f"{save_dir}/baselines_vit_small_transformer_equalbatches_2",
+    "resume_run_id":"ivwo1qa4",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -516,6 +516,7 @@ def main():
         ckpt = torch.load(ckpt_path, map_location=device,weights_only=True)
         cfg_old = ckpt.get("cfg", cfg)
         cfg = {**cfg_old, "resume_run_id": cfg["resume_run_id"]}
+        # cfg['hierarchical'] = False
         print(f"Resuming from: {resume_path} fold: {start_fold} with runname: {run_name} and resume_run id: {cfg['resume_run_id']}" )
 
     config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")

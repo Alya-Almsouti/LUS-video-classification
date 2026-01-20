@@ -21,7 +21,8 @@ class FrameDataset(Dataset):
         self.patient_vid_frame_ids_with_labels = []
 
         for row in labels_df.itertuples(index=False):
-            if row.Patient_Zone_ID.split("_")[0] in patients_list:
+            patinet_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
+            if patinet_id in patinets_list:
                 id ,label = row.Patient_Zone_ID, row.label
                 frames_folder = os.listdir(os.path.join(root_dir, *id.split("_")))
                 for frame in frames_folder:
