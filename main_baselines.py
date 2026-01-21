@@ -72,13 +72,13 @@ CFG: Dict[str, Any] = {
     "num_classes":4,
 
     "equal_batches":True,
-    "target_per_epoch":100,
+    "target_per_epoch":200,
     "max_len" : 50,
     "batch_size": 8,
     "frame_batch_size":64,
 
     # training
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,
