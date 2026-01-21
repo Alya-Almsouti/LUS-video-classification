@@ -58,11 +58,11 @@ CFG: Dict[str, Any] = {
     "project": "baselines", 
 
     "backbone":"vit_small",
-    "video_aggregator": "transformer",
+    "video_aggregator": "majority_vote",
     "hierarchical" : False,
 
-    "resume" : f"{save_dir}/baselines_vit_small_transformer_equalbatches_2",
-    "resume_run_id":"ivwo1qa4",
+    # "resume" : f"{save_dir}/baselines_vit_small_transformer_equalbatches_2",
+    # "resume_run_id":"ivwo1qa4",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -71,10 +71,10 @@ CFG: Dict[str, Any] = {
     "img_size": 224,
     "num_classes":4,
 
-    "equal_batches":True,
+    "equal_batches":False,
     "target_per_epoch":200,
-    "max_len" : 50,
-    "batch_size": 8,
+    "max_len" : 150,
+    "batch_size": 1,
     "frame_batch_size":64,
 
     # training
@@ -462,7 +462,7 @@ def getDataLoaders(train_set, val_set, cfg):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"baselines_{cfg['backbone']}_{cfg['video_aggregator']}"
+    run_name = f"baselines_{cfg['backbone']}_{cfg['video_aggregator']}_2"
     if cfg['equal_batches']:
         run_name = run_name + '_equalbatches'
     if cfg['hierarchical']:
@@ -650,7 +650,7 @@ def main():
             resume_path = None
 
         for epoch in range(start_epoch + 1, cfg["epochs"] + 1):
-            print(f"\nEpoch {epoch}/{cfg['epochs']} (lr={optimizer.param_groups[0]['lr']:.2e})")
+            print(f"\nEpoch {epoch}/{cfg['epochs']} (lr={optimizer.param_groups[1]['lr']:.2e})")
 
             start = time.time()
             if cfg['video_aggregator'] == 'majority_vote':
@@ -680,16 +680,7 @@ def main():
                     "backbone_lr":optimizer.param_groups[0]["lr"]
                 })
 
-            # save checkpoints
-            state = {
-                "epoch": epoch,
-                "model_state": model.state_dict(),
-                "optimizer_state": optimizer.state_dict(),
-                "scheduler_state": scheduler.state_dict(),
-                "cfg": cfg,
-                "history": history,
-                "epochs_no_improve":epochs_no_improve
-            }
+            
 
             val_f1 = val_metrics['f1_macro']
             is_best = val_f1 > best_f1
@@ -708,6 +699,16 @@ def main():
 
             # if HPC == 'True' and epoch in [1, 5, 10, 30]:
             #     epoch_pass = epoch
+            # save checkpoints
+            state = {
+                "epoch": epoch,
+                "model_state": model.state_dict(),
+                "optimizer_state": optimizer.state_dict(),
+                "scheduler_state": scheduler.state_dict(),
+                "cfg": cfg,
+                "history": history,
+                "epochs_no_improve":epochs_no_improve
+            }
             
             last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics,train_metrics,cfg["num_classes"], epoch_pass)
 
@@ -721,6 +722,8 @@ def main():
                     T_max=cfg["epochs"] - epoch,
                     eta_min=cfg["learning_rate"] * 0.1,
                 )
+
+            
             
             # early stopping
             if epochs_no_improve >= cfg["patience"]:

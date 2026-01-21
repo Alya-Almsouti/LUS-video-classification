@@ -16,12 +16,12 @@ from torch.utils.data import DataLoader
 import cv2
 
 class GroupedVideoDataset(Dataset):
-    def __init__(self,root_dir, patinets_list, labels_df, max_len=25, num_classes=5,transform=None, get_frames_chosen = False, masks = False, masks_df=None):
+    def __init__(self,root_dir, patients_list, labels_df, max_len=25, num_classes=5,transform=None, get_frames_chosen = False, masks = False, masks_df=None):
         self.patient_vid_ids_with_labels = []
 
         for row in labels_df.itertuples(index=False):
-            patinet_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
-            if patinet_id in patinets_list:
+            patient_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
+            if patient_id in patients_list:
                 id, label = row.Patient_Zone_ID, row.label
                 if num_classes == 3:
                     #  to make them from 0 to 2 instead of 1 to 3
