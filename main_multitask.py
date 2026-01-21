@@ -31,7 +31,7 @@ import argparse
 # =========================
 # Config
 # =========================
-torch.autograd.set_detect_anomaly(True)
+# torch.autograd.set_detect_anomaly(True)
 
 load_dotenv()
 MACHINE = os.getenv("MACHINE")
@@ -63,6 +63,7 @@ CFG: Dict[str, Any] = {
     # "average_and_concat": True,
 
     "seg_loss_weight": 0,
+    # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_base",
     "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_with_maskloss",
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
 
@@ -88,7 +89,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": 2,
+    "freeze_backbone": 1,
 
     "seed": 42,
     "patience": 20,
@@ -124,6 +125,8 @@ else:
         "target_per_epoch", "video_aggregator", "weight_decay", "with_decoder_branch",
     ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
+
+wandb_cfg['pretrained_path'] = CFG['pretrained_model_path'].split('/')[-1]
 
 
 # =========================
@@ -260,6 +263,8 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
         if is_best:
             best_f1 = val_f1
             epochs_no_improve = 0
+            val_metrics['epoch'] = epoch
+            corresponding_train_metrics['epoch'] = epoch
             best_val_metrics[f"fold_{fold}"] = val_metrics
             corresponding_train_metrics[f"fold_{fold}"] = train_metrics
             print("✓ New best model!")
@@ -272,7 +277,7 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
             val_metrics, train_metrics, cfg["num_classes"], epoch_pass
         )
 
-        if cfg["freeze_backbone"] in [2, 3, 4] and epoch == cfg["probing_epochs"]:
+        if cfg["freeze_backbone"] == 2 and epoch == cfg["probing_epochs"]:
             model.enable_full_finetuning()
             optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
 
@@ -306,7 +311,7 @@ def main():
 
     cfg = CFG.copy()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"daedownstream_{timestamp}"
+    run_name = f"daedownstream_{cfg['freeze_backbone']}_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split("/")[-1]
