@@ -56,14 +56,14 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "dae_downstream", #multitask
 
-    "backbone": "resnet18",
-    "video_aggregator": "transformer",
+    # "backbone": "resnet18",
+    # "video_aggregator": "transformer",
     
-    "with_decoder_branch": False,
-    "average_and_concat": True,
+    # "with_decoder_branch": False,
+    # "average_and_concat": True,
 
     "seg_loss_weight": 0,
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_base",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_with_maskloss",
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
 
     # "note": "removed frame projection for attention after encoder",
@@ -88,7 +88,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": 0,
+    "freeze_backbone": 2,
 
     "seed": 42,
     "patience": 20,
@@ -370,7 +370,7 @@ def main():
         fold_list = [args.fold]
     else:
         fold_list = list(range(cfg["n_splits"]))
-    # fold_list = [0]
+    fold_list = [3]
     # If i want to resume its different idk
     for fold in fold_list:
         train_one_fold(
