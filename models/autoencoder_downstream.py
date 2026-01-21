@@ -64,7 +64,7 @@ class DAE_Downstream(nn.Module):
             p.requires_grad = True
             
         for name, module in self.encoder.blocks.named_children():
-            if int(name) < 5:
+            if int(name) < 7:
                 for p in module.parameters():
                     p.requires_grad = False
 

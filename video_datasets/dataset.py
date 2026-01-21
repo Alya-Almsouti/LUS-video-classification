@@ -20,7 +20,8 @@ class GroupedVideoDataset(Dataset):
         self.patient_vid_ids_with_labels = []
 
         for row in labels_df.itertuples(index=False):
-            if row.Patient_Zone_ID.split("_")[0] in patinets_list:
+            patinet_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
+            if patinet_id in patinets_list:
                 id, label = row.Patient_Zone_ID, row.label
                 if num_classes == 3:
                     #  to make them from 0 to 2 instead of 1 to 3
