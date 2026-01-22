@@ -77,6 +77,8 @@ CFG: Dict[str, Any] = {
     "num_workers":2,
     "batch_size": 64,
     "random_noise" : True,
+
+    "model_cfg":{"encoder":{"patch_size": 16,"embed_dim":384, "depth":12, "num_heads":6, "mlp_ratio": 4.0}, "decoder":{"embed_dim":384, "depth":8, "num_heads":6}},
     # "batch_size": 2,
 
     # training
@@ -85,7 +87,7 @@ CFG: Dict[str, Any] = {
         "weight": 1.0,
         "heads": (0,1,2,3,4,5),
         "block_index": 0,
-        "smoothing_eps": 0.1.
+        "smoothing_eps": 0.1,
         "soft_loss":True
     },
     "device": "cuda:3" if torch.cuda.is_available() else "cpu",
@@ -488,7 +490,19 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
     )
     
 
-    model = VisionTransformerAutoencoder(img_size=cfg['img_size'])
+    model = VisionTransformerAutoencoder(
+        img_size=cfg["img_size"],
+        # --- encoder (ViT-S/16) ---
+        patch_size=cfg["model_cfg"]["encoder"]["patch_size"],
+        embed_dim=cfg["model_cfg"]["encoder"]["embed_dim"],
+        depth=cfg["model_cfg"]["encoder"]["depth"],
+        num_heads=cfg["model_cfg"]["encoder"]["num_heads"],
+        mlp_ratio=cfg["model_cfg"]["encoder"]["mlp_ratio"],
+        # --- decoder ---
+        decoder_embed_dim=cfg["model_cfg"]["decoder"]["embed_dim"],
+        decoder_depth=cfg["model_cfg"]["decoder"]["depth"],
+        decoder_num_heads=cfg["model_cfg"]["decoder"]["num_heads"],
+    )
     if cfg['use_masks_loss'] is not None:
         enable_attn_capture(model, cfg['use_masks_loss']['block_index'])
 
@@ -655,8 +669,6 @@ def build_transforms(cfg):
     return train_transforms, val_transforms
 
 
-
-
 def _run_fold(fold: int, gpu_id: int, cfg: Dict[str, Any], run_name: str, exp_name: str):
     # IMPORTANT: set device here per-process
     device = torch.device(f"cuda:{gpu_id}" if torch.cuda.is_available() else "cpu")
@@ -725,6 +737,9 @@ def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_name = f"dae_{timestamp}"
+
+    print("REMEBER TO CHANGE RUN NAME")
+    run_name = f'dae_softened_mask_loss_{timestamp}'
     exp_name = run_name
 
     # resume_path = '/home/alyaalmsouti/VideoWise/checkpoints/dae_20260109_220615/fold_1/last.pt'
@@ -816,6 +831,7 @@ def main_parallel():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     exp_name = f"dae_{timestamp}"
     run_name = exp_name
+    
 
     set_seed(cfg["seed"])
     print(f"Using CUDA: {torch.cuda.is_available()}")
