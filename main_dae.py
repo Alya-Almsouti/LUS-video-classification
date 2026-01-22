@@ -85,6 +85,7 @@ CFG: Dict[str, Any] = {
         "weight": 1.0,
         "heads": (0,1,2,3,4,5),
         "block_index": 0,
+        "smoothing_eps": 0.1
         "soft_loss":True
     },
     "device": "cuda:3" if torch.cuda.is_available() else "cpu",
@@ -138,18 +139,18 @@ def add_gaussian_noise_in_pixel_space(x_norm, sigma=0.1, random_noise = False):
     return (x_pix_noisy - mean) / std
 
 @torch.no_grad()
-def maybe_save_attn_vs_heat_4heads(
-    heats,        # list of 4 tensors [196,196]
-    attns,        # list of 4 tensors [196,196]
-    head_ids,     # list of 4 ints
+def maybe_save_attn_vs_heat_6heads(
+    heats,        # list of 6 tensors [196,196]
+    attns,        # list of 6 tensors [196,196]
+    head_ids,     # list of 6 ints
     mask_attn_dir: str,
     tag: str,
 ):
     Path(mask_attn_dir).mkdir(parents=True, exist_ok=True)
 
-    fig, axes = plt.subplots(2, 4, figsize=(16, 8))
+    fig, axes = plt.subplots(2, 6, figsize=(16, 8))
 
-    for i in range(4):
+    for i in range(6):
         h = heats[i].numpy()
         a = attns[i].numpy()
 
@@ -220,23 +221,24 @@ def attn_multihead_side_dilation_loss_softened(
     for idx, head_idx in enumerate(heads):
         if idx != 0 and idx % dilate_every == 0:
             cur = dilate8(cur)                              # keep side + keep soft weights
-        soft = get_gaussian_blur(cur) * side
-    
-        v = soft.flatten(2).squeeze(1)                              # (B,196)
-        heat = v[:, :, None] * v[:, None, :]                       # (B,196,196)
+        soft = get_gaussian_blur(cur) * side                #(B,1,14,14)
+        v = soft.flatten(2).squeeze(1)                      # (B,196)
+        heat = v[:, :, None] * v[:, None, :]                # (B,196,196)
         heat = heat * (1 - eps) + 0.5 * eps
+        heat_probs = heat / heat.sum(dim=-1, keepdim=True).clamp_min(eps) 
         attn = attn_full[:, head_idx, 1:, 1:].clamp(1e-6, 1 - 1e-6)        # (B,196,196)
-        losses.append(F.binary_cross_entropy(attn, heat))
+        loss = F.kl_div(attn.log(), heat_probs, reduction="batchmean")
+        losses.append(loss)
 
-        if do_save and len(vis_heats) < 4:
+        if do_save:
             # store ONLY batch element 0, and detach to avoid graph references
-            vis_heats.append(heat[0].detach().cpu())
+            vis_heats.append(heat_probs[0].detach().cpu())
             vis_attns.append(attn[0].detach().cpu())
             vis_heads.append(head_idx)
         
-    if do_save and len(vis_heats) == 4:
+    if do_save:
         tag = f"{prefix}_e{epoch:03d}_s{step:05d}"
-        maybe_save_attn_vs_heat_4heads(
+        maybe_save_attn_vs_heat_6heads(
             heats=vis_heats,
             attns=vis_attns,
             head_ids=vis_heads,
@@ -313,7 +315,7 @@ def attn_multihead_side_dilation_loss(
 
     if do_save and len(vis_heats) == 4:
         tag = f"{prefix}_e{epoch:03d}_s{step:05d}"
-        maybe_save_attn_vs_heat_4heads(
+        maybe_save_attn_vs_heat_6heads(
             heats=vis_heats,
             attns=vis_attns,
             head_ids=vis_heads,
@@ -564,15 +566,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
                 "lr": optimizer.param_groups[0]["lr"],
             })
 
-        state = {
-            "epoch": epoch,
-            "model_state": model.state_dict(),
-            "optimizer_state": optimizer.state_dict(),
-            "scheduler_state": scheduler.state_dict(),
-            "cfg": cfg,
-            "history": history,
-            "epochs_no_improve": epochs_no_improve,
-        }
+        
 
         val_loss = val_metrics["loss"]
         is_best = val_loss < best_val
@@ -584,6 +578,16 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
             print("✓ New best model!")
         else:
             epochs_no_improve += 1
+
+        state = {
+            "epoch": epoch,
+            "model_state": model.state_dict(),
+            "optimizer_state": optimizer.state_dict(),
+            "scheduler_state": scheduler.state_dict(),
+            "cfg": cfg,
+            "history": history,
+            "epochs_no_improve": epochs_no_improve,
+        }
 
         fold_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}")
         Path(fold_dir).mkdir(parents=True, exist_ok=True)
