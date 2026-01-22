@@ -86,11 +86,11 @@ CFG: Dict[str, Any] = {
     "use_masks_loss": {
         "weight": 1.0,
         "heads": (0,1,2,3,4,5),
-        "block_index": 0,
+        "block_index": 7,
         "smoothing_eps": 0.1,
         "soft_loss":True
     },
-    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     # "epochs": 1,
     "learning_rate": 1e-4,
@@ -104,7 +104,7 @@ CFG: Dict[str, Any] = {
 
 # print("CHANGE EPOCHS")
 WANDB_KEYS = [
-    "batch_size","device","epochs", "learning_rate","optimizer","weight_decay","videos_used","random_noise","use_masks_loss"
+    "batch_size","device","epochs", "learning_rate","optimizer","weight_decay","videos_used","random_noise","use_masks_loss",
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 

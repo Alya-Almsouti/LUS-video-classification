@@ -63,8 +63,8 @@ CFG: Dict[str, Any] = {
     # "average_and_concat": True,
 
     "seg_loss_weight": 0,
-    # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_base",
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_with_maskloss",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_base",
+    # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_with_maskloss",
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
 
     # "note": "removed frame projection for attention after encoder",
@@ -79,7 +79,7 @@ CFG: Dict[str, Any] = {
     "max_len": 150,
     "batch_size": 2,
 
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "equal_batches": False,
@@ -89,7 +89,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": 1,
+    "freeze_backbone": -4,
 
     "seed": 42,
     "patience": 20,
@@ -264,7 +264,7 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
             best_f1 = val_f1
             epochs_no_improve = 0
             val_metrics['epoch'] = epoch
-            corresponding_train_metrics['epoch'] = epoch
+            train_metrics['epoch'] = epoch
             best_val_metrics[f"fold_{fold}"] = val_metrics
             corresponding_train_metrics[f"fold_{fold}"] = train_metrics
             print("✓ New best model!")
