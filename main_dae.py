@@ -85,7 +85,7 @@ CFG: Dict[str, Any] = {
         "weight": 1.0,
         "heads": (0,1,2,3,4,5),
         "block_index": 0,
-        "smoothing_eps": 0.1
+        "smoothing_eps": 0.1.
         "soft_loss":True
     },
     "device": "cuda:3" if torch.cuda.is_available() else "cpu",
@@ -202,10 +202,7 @@ def attn_multihead_side_dilation_loss_softened(
         c = torch.arange(k, device=device) - k // 2
         yy, xx = torch.meshgrid(c, c, indexing="ij")
 
-        ker = torch.exp(
-            -(xx**2) / (2 * sigma_x * sigma_x)
-            -(yy**2) / (2 * sigma_y * sigma_y)
-        )
+        ker = torch.exp(-(xx**2)/(2*sigma_x**2) - (yy**2)/(2*sigma_y**2))
 
         ker = (ker / ker.max())[None, None]   # center = 1
 
@@ -225,7 +222,8 @@ def attn_multihead_side_dilation_loss_softened(
         v = soft.flatten(2).squeeze(1)                      # (B,196)
         heat = v[:, :, None] * v[:, None, :]                # (B,196,196)
         heat = heat * (1 - eps) + 0.5 * eps
-        heat_probs = heat / heat.sum(dim=-1, keepdim=True).clamp_min(eps) 
+        heat_probs = heat / heat.sum(dim=-1, keepdim=True).clamp_min(1e-6) 
+        
         attn = attn_full[:, head_idx, 1:, 1:].clamp(1e-6, 1 - 1e-6)        # (B,196,196)
         loss = F.kl_div(attn.log(), heat_probs, reduction="batchmean")
         losses.append(loss)
@@ -392,7 +390,7 @@ def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int
             masks = batch[1].to(device, non_blocking=True)
             attn_full = model.blocks[cfg['use_masks_loss']['block_index']].attn.last_attn
             if "soft_loss" in cfg['use_masks_loss'] and cfg['use_masks_loss']['soft_loss']:
-                loss_attn =  attn_multihead_side_dilation_loss_softened(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
+                loss_attn =  attn_multihead_side_dilation_loss_softened(attn_full, masks, heads=cfg['use_masks_loss']['heads'], eps=cfg['use_masks_loss']['smoothing_eps'],mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
             else:
                 loss_attn = attn_multihead_side_dilation_loss(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
             loss = reconstruction_loss + cfg['use_masks_loss']['weight'] * loss_attn
