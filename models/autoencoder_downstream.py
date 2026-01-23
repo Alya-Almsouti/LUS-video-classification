@@ -19,7 +19,7 @@ class DAE_Downstream(nn.Module):
         c_enc = 768
 
         self.freeze_backbone = freeze_backbone
-        if freeze_backbone != 0:  #freeze all when 1 or 2
+        if freeze_backbone > 0:  #freeze all when 1 or 2
             for p in self.encoder.parameters():
                     p.requires_grad = False
         
@@ -28,8 +28,15 @@ class DAE_Downstream(nn.Module):
                 if int(name) < 7:
                     for p in module.parameters():
                         p.requires_grad = False
+        
+        if freeze_backbone < 0:
+            for name, module in self.encoder.blocks.named_children():
+                if int(name) <= (12 + freeze_backbone):
+                    print('name', name)
+                    for p in module.parameters():
+                        p.requires_grad = False
 
-        if freeze_backbone in [2, 3, 4]:
+        if freeze_backbone == 2:
             self.linear_probe_layer = nn.Linear(c_enc*2, c_enc*2)
 
         # video aggregation  + classifier
@@ -91,7 +98,7 @@ class DAE_Downstream(nn.Module):
         # --------------------------
 
 
-        if self.freeze_backbone in [2, 3, 4]:
+        if self.freeze_backbone in [2]:
             frame_emb = self.linear_probe_layer(frame_emb) # (B*T, C_enc)
 
         frame_emb = self.frame_proj(frame_emb)  # (B*T, feat_dim)

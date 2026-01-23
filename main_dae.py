@@ -77,6 +77,8 @@ CFG: Dict[str, Any] = {
     "num_workers":2,
     "batch_size": 64,
     "random_noise" : True,
+
+    "model_cfg":{"encoder":{"patch_size": 16,"embed_dim":384, "depth":12, "num_heads":6, "mlp_ratio": 4.0}, "decoder":{"embed_dim":384, "depth":8, "num_heads":6}},
     # "batch_size": 2,
 
     # training
@@ -84,9 +86,11 @@ CFG: Dict[str, Any] = {
     "use_masks_loss": {
         "weight": 1.0,
         "heads": (0,1,2,3,4,5),
-        "block_index": 0
+        "block_index": 7,
+        "smoothing_eps": 0.1,
+        "soft_loss":True
     },
-    "device": "cuda:3" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     # "epochs": 1,
     "learning_rate": 1e-4,
@@ -100,7 +104,7 @@ CFG: Dict[str, Any] = {
 
 # print("CHANGE EPOCHS")
 WANDB_KEYS = [
-    "batch_size","device","epochs", "learning_rate","optimizer","weight_decay","videos_used","random_noise","use_masks_loss"
+    "batch_size","device","epochs", "learning_rate","optimizer","weight_decay","videos_used","random_noise","use_masks_loss",
 ]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
@@ -137,18 +141,18 @@ def add_gaussian_noise_in_pixel_space(x_norm, sigma=0.1, random_noise = False):
     return (x_pix_noisy - mean) / std
 
 @torch.no_grad()
-def maybe_save_attn_vs_heat_4heads(
-    heats,        # list of 4 tensors [196,196]
-    attns,        # list of 4 tensors [196,196]
-    head_ids,     # list of 4 ints
+def maybe_save_attn_vs_heat_6heads(
+    heats,        # list of 6 tensors [196,196]
+    attns,        # list of 6 tensors [196,196]
+    head_ids,     # list of 6 ints
     mask_attn_dir: str,
     tag: str,
 ):
     Path(mask_attn_dir).mkdir(parents=True, exist_ok=True)
 
-    fig, axes = plt.subplots(2, 4, figsize=(16, 8))
+    fig, axes = plt.subplots(2, 6, figsize=(16, 8))
 
-    for i in range(4):
+    for i in range(6):
         h = heats[i].numpy()
         a = attns[i].numpy()
 
@@ -164,6 +168,85 @@ def maybe_save_attn_vs_heat_4heads(
     plt.savefig(os.path.join(mask_attn_dir, f"{tag}.png"), dpi=150)
     plt.close(fig)
 
+
+
+def attn_multihead_side_dilation_loss_softened(
+    attn_full,          # (B,H,N,N)
+    masks,              # (B,1,224,224)
+    heads=(0,1,2,3),
+    dilate_every=2,
+    thr=0.1,
+    eps=0.1,
+    mask_attn_dir=None,
+    debug_p=0.01,
+    epoch=None,
+    step=None,
+    prefix="train",
+):
+    do_save = (mask_attn_dir is not None) and (random.random() < debug_p)
+    vis_heats, vis_attns, vis_heads = [], [], []
+    B, _, N, _ = attn_full.shape
+    device = attn_full.device
+
+    # ---- 14x14 binary ----
+    m14 = F.avg_pool2d(masks.to(device).float(), 16, 16)          # (B,1,14,14)
+    base = (m14 > thr).float()                                   # (B,1,14,14)
+
+    # ---- side mask (from first positive row down) ----
+    side = torch.zeros_like(base)
+    for b in range(B):
+        pos = (base[b, 0] > 0).nonzero()
+        if pos.numel():
+            side[b, 0, pos[:, 0].min():] = 1.0
+
+    # ---- gaussian blur ----
+    def get_gaussian_blur(mask, k=9, sigma_y=3.0, sigma_x=1.0):
+        c = torch.arange(k, device=device) - k // 2
+        yy, xx = torch.meshgrid(c, c, indexing="ij")
+
+        ker = torch.exp(-(xx**2)/(2*sigma_x**2) - (yy**2)/(2*sigma_y**2))
+
+        ker = (ker / ker.max())[None, None]   # center = 1
+
+        soft = F.conv2d(mask.float(), ker, padding=k // 2)
+        soft = soft / soft.amax(dim=(-1, -2), keepdim=True).clamp_min(1e-6)
+        return soft
+    
+    # one-step 8-neighborhood dilation
+    def dilate8(x):
+        return (F.conv2d((x > 0).float(), torch.ones(1,1,3,3, device=device), padding=1) > 0).float()
+
+    losses, cur = [], base
+    for idx, head_idx in enumerate(heads):
+        if idx != 0 and idx % dilate_every == 0:
+            cur = dilate8(cur)                              # keep side + keep soft weights
+        soft = get_gaussian_blur(cur) * side                #(B,1,14,14)
+        v = soft.flatten(2).squeeze(1)                      # (B,196)
+        heat = v[:, :, None] * v[:, None, :]                # (B,196,196)
+        heat = heat * (1 - eps) + 0.5 * eps
+        heat_probs = heat / heat.sum(dim=-1, keepdim=True).clamp_min(1e-6) 
+        
+        attn = attn_full[:, head_idx, 1:, 1:].clamp(1e-6, 1 - 1e-6)        # (B,196,196)
+        loss = F.kl_div(attn.log(), heat_probs, reduction="batchmean")
+        losses.append(loss)
+
+        if do_save:
+            # store ONLY batch element 0, and detach to avoid graph references
+            vis_heats.append(heat_probs[0].detach().cpu())
+            vis_attns.append(attn[0].detach().cpu())
+            vis_heads.append(head_idx)
+        
+    if do_save:
+        tag = f"{prefix}_e{epoch:03d}_s{step:05d}"
+        maybe_save_attn_vs_heat_6heads(
+            heats=vis_heats,
+            attns=vis_attns,
+            head_ids=vis_heads,
+            mask_attn_dir=mask_attn_dir,
+            tag=tag,
+        )
+
+    return torch.stack(losses).mean()
 
 def attn_multihead_side_dilation_loss(
     attn_full,          # [B, H, N, N]
@@ -232,7 +315,7 @@ def attn_multihead_side_dilation_loss(
 
     if do_save and len(vis_heats) == 4:
         tag = f"{prefix}_e{epoch:03d}_s{step:05d}"
-        maybe_save_attn_vs_heat_4heads(
+        maybe_save_attn_vs_heat_6heads(
             heats=vis_heats,
             attns=vis_attns,
             head_ids=vis_heads,
@@ -308,7 +391,10 @@ def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int
         if cfg['use_masks_loss'] != None:
             masks = batch[1].to(device, non_blocking=True)
             attn_full = model.blocks[cfg['use_masks_loss']['block_index']].attn.last_attn
-            loss_attn = attn_multihead_side_dilation_loss(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
+            if "soft_loss" in cfg['use_masks_loss'] and cfg['use_masks_loss']['soft_loss']:
+                loss_attn =  attn_multihead_side_dilation_loss_softened(attn_full, masks, heads=cfg['use_masks_loss']['heads'], eps=cfg['use_masks_loss']['smoothing_eps'],mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
+            else:
+                loss_attn = attn_multihead_side_dilation_loss(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
             loss = reconstruction_loss + cfg['use_masks_loss']['weight'] * loss_attn
         else:
             loss = reconstruction_loss
@@ -344,7 +430,7 @@ def validate_one_epoch(model, loader, device, cfg, epoch: int, recon_vis_dir: st
     pbar = tqdm(loader, desc="Val", leave=False)
     for step, batch in enumerate(pbar, 1):
         images = batch[0].to(device, non_blocking=True)
-        images_noisy = add_gaussian_noise_in_pixel_space(images, sigma=0.1)
+        images_noisy = add_gaussian_noise_in_pixel_space(images, sigma=0.1, random_noise=cfg['random_noise'])
         # masks = batch[1].to(device, non_blocking=True) # unused for AE pretraining
 
         reconstruction_loss, pred = model(images, images_noisy)   # your model already returns (loss, pred)
@@ -352,7 +438,10 @@ def validate_one_epoch(model, loader, device, cfg, epoch: int, recon_vis_dir: st
         if cfg['use_masks_loss'] != None:
             masks = batch[1].to(device, non_blocking=True)
             attn_full = model.blocks[cfg['use_masks_loss']['block_index']].attn.last_attn
-            loss_attn = attn_multihead_side_dilation_loss(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="val")
+            if "soft_loss" in cfg['use_masks_loss'] and cfg['use_masks_loss']['soft_loss']:
+                loss_attn =  attn_multihead_side_dilation_loss_softened(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="val")
+            else:
+                loss_attn = attn_multihead_side_dilation_loss(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="val")
             loss = reconstruction_loss + cfg['use_masks_loss']['weight'] * loss_attn
         else:
             loss = reconstruction_loss
@@ -381,6 +470,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
     val_set = FrameMaskDataset(val_set_ids,mask_paths_df, transform=val_transforms)
     print("In FOLD ", fold)
     print('Train and Val set sizes', len(train_set), len(val_set))
+    print("Combined_size = ", len(train_set) + len(val_set))
 
     train_loader = DataLoader(
             train_set,
@@ -400,7 +490,19 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
     )
     
 
-    model = VisionTransformerAutoencoder(img_size=cfg['img_size'])
+    model = VisionTransformerAutoencoder(
+        img_size=cfg["img_size"],
+        # --- encoder (ViT-S/16) ---
+        patch_size=cfg["model_cfg"]["encoder"]["patch_size"],
+        embed_dim=cfg["model_cfg"]["encoder"]["embed_dim"],
+        depth=cfg["model_cfg"]["encoder"]["depth"],
+        num_heads=cfg["model_cfg"]["encoder"]["num_heads"],
+        mlp_ratio=cfg["model_cfg"]["encoder"]["mlp_ratio"],
+        # --- decoder ---
+        decoder_embed_dim=cfg["model_cfg"]["decoder"]["embed_dim"],
+        decoder_depth=cfg["model_cfg"]["decoder"]["depth"],
+        decoder_num_heads=cfg["model_cfg"]["decoder"]["num_heads"],
+    )
     if cfg['use_masks_loss'] is not None:
         enable_attn_capture(model, cfg['use_masks_loss']['block_index'])
 
@@ -455,7 +557,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
         )
         val_metrics = validate_one_epoch(
             model, val_loader, device, cfg,
-            epoch=epoch, recon_vis_dir=recon_vis_dir
+            epoch=epoch, recon_vis_dir=recon_vis_dir, mask_attn_dir=mask_attn_dir
         )
         
         history["train_loss"].append(train_metrics["loss"])
@@ -476,15 +578,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
                 "lr": optimizer.param_groups[0]["lr"],
             })
 
-        state = {
-            "epoch": epoch,
-            "model_state": model.state_dict(),
-            "optimizer_state": optimizer.state_dict(),
-            "scheduler_state": scheduler.state_dict(),
-            "cfg": cfg,
-            "history": history,
-            "epochs_no_improve": epochs_no_improve,
-        }
+        
 
         val_loss = val_metrics["loss"]
         is_best = val_loss < best_val
@@ -496,6 +590,16 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
             print("✓ New best model!")
         else:
             epochs_no_improve += 1
+
+        state = {
+            "epoch": epoch,
+            "model_state": model.state_dict(),
+            "optimizer_state": optimizer.state_dict(),
+            "scheduler_state": scheduler.state_dict(),
+            "cfg": cfg,
+            "history": history,
+            "epochs_no_improve": epochs_no_improve,
+        }
 
         fold_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}")
         Path(fold_dir).mkdir(parents=True, exist_ok=True)
@@ -565,8 +669,6 @@ def build_transforms(cfg):
     return train_transforms, val_transforms
 
 
-
-
 def _run_fold(fold: int, gpu_id: int, cfg: Dict[str, Any], run_name: str, exp_name: str):
     # IMPORTANT: set device here per-process
     device = torch.device(f"cuda:{gpu_id}" if torch.cuda.is_available() else "cpu")
@@ -585,7 +687,13 @@ def _run_fold(fold: int, gpu_id: int, cfg: Dict[str, Any], run_name: str, exp_na
         regex=False,
     )
     mask_paths_df["mask_path"] = mask_paths_df["mask_path"].str.replace(r"/z(\d+)/", r"/Z\1/", regex=True)
-    mask_paths_df["patient"] = mask_paths_df["patient_zone_id"].astype(str).str.split("_").str[0]
+    mask_paths_df["patient"] = (
+        mask_paths_df["patient_zone_id"]
+        .astype(str)
+        .str.split("_")
+        .str[:-1]
+        .str.join("_")
+    )
     patients = mask_paths_df["patient"].unique()
 
     splits_csv = pd.read_csv(cfg["splits_dir"])
@@ -629,6 +737,9 @@ def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_name = f"dae_{timestamp}"
+
+    print("REMEBER TO CHANGE RUN NAME")
+    run_name = f'dae_softened_mask_loss_{timestamp}'
     exp_name = run_name
 
     # resume_path = '/home/alyaalmsouti/VideoWise/checkpoints/dae_20260109_220615/fold_1/last.pt'
@@ -675,7 +786,13 @@ def main():
     mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
         r"/z(\d+)/", r"/Z\1/", regex=True
     )
-    mask_paths_df["patient"] = mask_paths_df["patient_zone_id"].astype(str).str.split("_").str[0]
+    mask_paths_df["patient"] = (
+        mask_paths_df["patient_zone_id"]
+        .astype(str)
+        .str.split("_")
+        .str[:-1]
+        .str.join("_")
+    )
 
 
     patients = mask_paths_df["patient"].unique()
@@ -690,8 +807,9 @@ def main():
     splits_csv = pd.read_csv(cfg['splits_dir'])
     folds = len(splits_csv['split'].unique())
 
-    print("RUN ONLY SECOND FOLD")
-    for fold in range(1,2):
+    print("RUN ONLY Third FOLD")
+    fold_list = [3]
+    for fold in fold_list:
         print('FOLD', fold)
         # train_set_ids = mask_paths_df.iloc[train_idx]["patient"].unique().tolist()
         # val_set_ids   = mask_paths_df.iloc[val_idx]["patient"].unique().tolist()
@@ -713,6 +831,7 @@ def main_parallel():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     exp_name = f"dae_{timestamp}"
     run_name = exp_name
+    
 
     set_seed(cfg["seed"])
     print(f"Using CUDA: {torch.cuda.is_available()}")
