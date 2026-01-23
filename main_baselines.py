@@ -58,7 +58,7 @@ CFG: Dict[str, Any] = {
     "project": "baselines", 
 
     "backbone":"vit_small",
-    "video_aggregator": "majority_vote",
+    "video_aggregator": "weighted_pooling",
     "hierarchical" : False,
 
     # "resume" : f"{save_dir}/baselines_vit_small_transformer_equalbatches_2",
@@ -74,7 +74,7 @@ CFG: Dict[str, Any] = {
     "equal_batches":False,
     "target_per_epoch":200,
     "max_len" : 150,
-    "batch_size": 1,
+    "batch_size": 2,
     "frame_batch_size":64,
 
     # training
