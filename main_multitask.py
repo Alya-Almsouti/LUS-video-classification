@@ -63,7 +63,7 @@ CFG: Dict[str, Any] = {
     # "average_and_concat": True,
 
     "seg_loss_weight": 0,
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_base",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_7",
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_with_maskloss",
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
 
