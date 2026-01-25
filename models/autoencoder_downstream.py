@@ -8,15 +8,29 @@ from torchinfo import summary
 
 
 class DAE_Downstream(nn.Module):
-    def __init__(self, embedding_dim=512, num_classes=4,img_size=224,
+    def __init__(self,encoder_model_cfg, embedding_dim=512, num_classes=4,img_size=224,
                 freeze_backbone=0,state_dict_path=None, video_aggregator='transformer'):
         super().__init__()
 
         self.video_aggregator = video_aggregator
 
-        self.encoder = VisionTransformerAutoencoder(img_size=img_size, with_decoder=False,state_dict_path=state_dict_path)
+        self.encoder = VisionTransformerAutoencoder(
+            img_size=img_size,
+            # --- encoder (ViT-S/16) ---
+            patch_size=encoder_model_cfg["encoder"]["patch_size"],
+            embed_dim=encoder_model_cfg["encoder"]["embed_dim"],
+            depth=encoder_model_cfg["encoder"]["depth"],
+            num_heads=encoder_model_cfg["encoder"]["num_heads"],
+            mlp_ratio=encoder_model_cfg["encoder"]["mlp_ratio"],
+            # --- decoder ---
+            decoder_embed_dim=encoder_model_cfg["decoder"]["embed_dim"],
+            decoder_depth=encoder_model_cfg["decoder"]["depth"],
+            decoder_num_heads=encoder_model_cfg["decoder"]["num_heads"],
+            with_decoder=False,
+            state_dict_path=state_dict_path
+        )
 
-        c_enc = 768
+        c_enc = encoder_model_cfg['encoder']['embed_dim']
 
         self.freeze_backbone = freeze_backbone
         if freeze_backbone > 0:  #freeze all when 1 or 2
@@ -36,12 +50,13 @@ class DAE_Downstream(nn.Module):
                     for p in module.parameters():
                         p.requires_grad = False
 
+        # change from mean pooling to only taking the cls token
         if freeze_backbone == 2:
-            self.linear_probe_layer = nn.Linear(c_enc*2, c_enc*2)
+            self.linear_probe_layer = nn.Linear(c_enc, c_enc)
 
         # video aggregation  + classifier
         if self.video_aggregator == "transformer":
-            self.frame_proj = nn.Linear(c_enc * 2, embedding_dim)
+            self.frame_proj = nn.Linear(c_enc, embedding_dim)
 
             num_layers, nhead, dim_feedforward, dropout = 2, 4, 1024, 0.3
 
@@ -59,7 +74,7 @@ class DAE_Downstream(nn.Module):
         else:
             # attention pooling uses encoder channel dim (no projection)
             # if no projection remove the next and uncomment the one after
-            self.frame_proj = nn.Linear(c_enc * 2, embedding_dim)
+            self.frame_proj = nn.Linear(c_enc, embedding_dim)
             # feat_dim= c_enc
             self.attention = nn.Linear(embedding_dim, 1)
             self.classifier = nn.Linear(embedding_dim, num_classes)
@@ -88,8 +103,9 @@ class DAE_Downstream(nn.Module):
         feats = self.encoder(x) #(B*T, num_patches+1, 768)
         # Apply mean pooling and concat with cls token
         cls_token = feats[:, 0]  # (B*T, 768)
-        frame_emb = feats[:, 1:].mean(dim=1)  # (B*T, 768)
-        frame_emb = torch.cat([cls_token, frame_emb], dim=1)  # (B*T, 1536) 
+        # frame_emb = feats[:, 1:].mean(dim=1)  # (B*T, 768)
+        # frame_emb = torch.cat([cls_token, frame_emb], dim=1)  # (B*T, 1536) 
+        frame_emb = cls_token  
 
         # # ---- add for Grad-CAM ----
         # self._cam_feats = encoder_final

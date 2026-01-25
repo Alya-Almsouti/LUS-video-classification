@@ -123,6 +123,7 @@ class VisionTransformerAutoencoder(nn.Module):
 
         if state_dict_path is not None:
             self._load_weights(state_dict_path)
+            print("Loaded weights successfuly!!")
 
     def initialize_weights(self):
         # sin-cos positional embeddings (frozen)
@@ -240,11 +241,11 @@ class VisionTransformerAutoencoder(nn.Module):
     
     def _load_weights(self, state_dict_path):
         state_dict = torch.load(state_dict_path, map_location="cpu", weights_only=True)
-        if "state_dict" in state_dict and isinstance(state_dict["state_dict"], dict):
-            state_dict = state_dict["state_dict"]
+        if "model_state" in state_dict and isinstance(state_dict["model_state"], dict):
+            state_dict = state_dict["model_state"]
         if self.with_decoder:
             # Full model → load everything
-            self.load_state_dict(state_dict, strict=False)
+            self.load_state_dict(state_dict, strict=True)
         else:
             # Encoder-only → filter out decoder weights
             enc_sd = {}
@@ -258,7 +259,7 @@ class VisionTransformerAutoencoder(nn.Module):
                 )):
                     enc_sd[k] = v
 
-            self.load_state_dict(enc_sd, strict=False)
+            self.load_state_dict(enc_sd, strict=True)
         print('Loaded weights from checkpoint:', state_dict_path)
 
 

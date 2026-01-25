@@ -55,19 +55,13 @@ elif MACHINE == "machine108":
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "dae_downstream", #multitask
-
     # "backbone": "resnet18",
     # "video_aggregator": "transformer",
     
     # "with_decoder_branch": False,
     # "average_and_concat": True,
-
     "seg_loss_weight": 0,
     "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_7",
-    # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_with_maskloss",
-    # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/unet_20260105_142341",
-
-    # "note": "removed frame projection for attention after encoder",
 
     "splits_dir": f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes",
     "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
@@ -79,7 +73,7 @@ CFG: Dict[str, Any] = {
     "max_len": 150,
     "batch_size": 2,
 
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "equal_batches": False,
@@ -89,7 +83,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": -4,
+    "freeze_backbone": -12,
 
     "seed": 42,
     "patience": 20,
@@ -129,6 +123,26 @@ wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 wandb_cfg['pretrained_path'] = CFG['pretrained_model_path'].split('/')[-1]
 
 
+model_cfg = {
+    "encoder": {
+            "patch_size": 16,
+            "embed_dim": 768,
+            "depth": 12,
+            "num_heads": 12,
+            "mlp_ratio": 4.0
+        },
+    "decoder": {
+            "embed_dim": 512,
+            "depth": 8,
+            "num_heads": 6
+    }}
+config_path = f"{CFG['pretrained_model_path']}/config.json"
+if os.path.exists(config_path):
+    with open(config_path, "r") as f:
+        cfg = json.load(f)
+        model_cfg = cfg['model_cfg']
+
+
 # =========================
 # Fold training
 # =========================
@@ -153,7 +167,8 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
 
     # Model Loading
     if cfg['project']=='dae_downstream':
-        model = DAE_Downstream(embedding_dim=cfg["embedding_dim"],
+        model = DAE_Downstream(encoder_model_cfg=model_cfg,
+                               embedding_dim=cfg["embedding_dim"],
                                num_classes=cfg["num_classes"],
                                img_size=cfg["img_size"],
                                freeze_backbone=cfg["freeze_backbone"],
@@ -175,7 +190,6 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
 
     print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
     print(f"Frozen params: {count_frozen_params(model)/1e6:.2f}M")
-
     # loss
     if not cfg["equal_batches"]:
         labels = train_set.labels
