@@ -61,7 +61,7 @@ CFG: Dict[str, Any] = {
     # "with_decoder_branch": False,
     # "average_and_concat": True,
     "seg_loss_weight": 0,
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_7",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_pretraining_base",
 
     "splits_dir": f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes",
     "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
@@ -73,7 +73,7 @@ CFG: Dict[str, Any] = {
     "max_len": 150,
     "batch_size": 2,
 
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "equal_batches": False,
@@ -83,7 +83,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": -12,
+    "freeze_backbone": -6,
 
     "seed": 42,
     "patience": 20,

@@ -75,22 +75,35 @@ CFG: Dict[str, Any] = {
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "img_size": 224,
     "num_workers":2,
-    "batch_size": 64,
+    "batch_size": 128,
     "random_noise" : True,
 
     "model_cfg":{"encoder":{"patch_size": 16,"embed_dim":384, "depth":12, "num_heads":6, "mlp_ratio": 4.0}, "decoder":{"embed_dim":384, "depth":8, "num_heads":6}},
+    # "model_cfg":{
+    # "encoder": {
+    #         "patch_size": 16,
+    #         "embed_dim": 768,
+    #         "depth": 12,
+    #         "num_heads": 12,
+    #         "mlp_ratio": 4.0
+    #     },
+    # "decoder": {
+    #         "embed_dim": 512,
+    #         "depth": 8,
+    #         "num_heads": 16
+    # }},
     # "batch_size": 2,
 
     # training
-    # 'use_masks_loss': None,
-    "use_masks_loss": {
-        "weight": 1.0,
-        "heads": (0,1,2,3,4,5),
-        "block_index": 7,
-        "smoothing_eps": 0.1,
-        "soft_loss":True
-    },
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    'use_masks_loss': None,
+    # "use_masks_loss": {
+    #     "weight": 1.0,
+    #     "heads": (0,1,2,3,4,5),
+    #     "block_index": 7,
+    #     "smoothing_eps": 0.1,
+    #     "soft_loss":True
+    # },
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     # "epochs": 1,
     "learning_rate": 1e-4,
@@ -739,7 +752,7 @@ def main():
     run_name = f"dae_{timestamp}"
 
     print("REMEBER TO CHANGE RUN NAME")
-    run_name = f'dae_softened_mask_loss_{timestamp}'
+    run_name = f'dae_base_{timestamp}'
     exp_name = run_name
 
     # resume_path = '/home/alyaalmsouti/VideoWise/checkpoints/dae_20260109_220615/fold_1/last.pt'
