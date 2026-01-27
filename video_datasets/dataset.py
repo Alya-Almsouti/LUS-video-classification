@@ -16,7 +16,7 @@ from torch.utils.data import DataLoader
 import cv2
 
 class GroupedVideoDataset(Dataset):
-    def __init__(self,root_dir, patients_list, labels_df, max_len=25, num_classes=5,transform=None, get_frames_chosen = False, masks = False, masks_df=None):
+    def __init__(self,root_dir, patients_list, labels_df, max_len, num_classes,transform=None, get_frames_chosen = False, masks = False, masks_df=None):
         self.patient_vid_ids_with_labels = []
 
         for row in labels_df.itertuples(index=False):

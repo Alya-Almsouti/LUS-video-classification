@@ -16,13 +16,11 @@ class DAE_Downstream(nn.Module):
 
         self.encoder = VisionTransformerAutoencoder(
             img_size=img_size,
-            # --- encoder (ViT-S/16) ---
             patch_size=encoder_model_cfg["encoder"]["patch_size"],
             embed_dim=encoder_model_cfg["encoder"]["embed_dim"],
             depth=encoder_model_cfg["encoder"]["depth"],
             num_heads=encoder_model_cfg["encoder"]["num_heads"],
             mlp_ratio=encoder_model_cfg["encoder"]["mlp_ratio"],
-            # --- decoder ---
             decoder_embed_dim=encoder_model_cfg["decoder"]["embed_dim"],
             decoder_depth=encoder_model_cfg["decoder"]["depth"],
             decoder_num_heads=encoder_model_cfg["decoder"]["num_heads"],
