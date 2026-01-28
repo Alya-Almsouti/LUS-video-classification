@@ -88,7 +88,7 @@ class DAE_Downstream(nn.Module):
                 for p in module.parameters():
                     p.requires_grad = False
 
-    def forward(self, videos, attn_mask):
+    def forward(self, videos, attn_mask, get_latent = False):
         """
         videos: (B, T, C, H, W)
         attn_mask: (B, T) bool, True == valid
@@ -104,6 +104,8 @@ class DAE_Downstream(nn.Module):
         # frame_emb = feats[:, 1:].mean(dim=1)  # (B*T, 768)
         # frame_emb = torch.cat([cls_token, frame_emb], dim=1)  # (B*T, 1536) 
         frame_emb = cls_token  
+        
+        
 
         # # ---- add for Grad-CAM ----
         # self._cam_feats = encoder_final
@@ -116,7 +118,9 @@ class DAE_Downstream(nn.Module):
             frame_emb = self.linear_probe_layer(frame_emb) # (B*T, C_enc)
 
         frame_emb = self.frame_proj(frame_emb)  # (B*T, feat_dim)
-
+        if get_latent:
+            return frame_emb
+        
         if self.video_aggregator == "transformer":
             frame_emb = frame_emb.view(B, T, -1)  # (B, T, D)
             z = self.posenc(frame_emb)  # (B, T, D)
@@ -132,6 +136,8 @@ class DAE_Downstream(nn.Module):
 
             vid_emb = torch.cat([z[:, 0], z[:, 1:].mean(dim=1)], dim=-1)
             vid_emb = self.norm(vid_emb)
+            if get_latent:
+                return vid_emb
             logits = self.classifier(vid_emb)
 
         else:
