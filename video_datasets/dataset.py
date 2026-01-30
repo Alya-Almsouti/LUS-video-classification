@@ -50,7 +50,7 @@ class GroupedVideoDataset(Dataset):
         if self.masks:
             valid_masks_number = self.masks_df[self.masks_df['patient_zone_id'] == patient_zone_id]['mask_number'].tolist()
 
-        frame_paths, _ = self.get_gaussian_distributed_frames([path for path in os.listdir(frames_folder) if path != 'masks'])
+        frame_paths, chosen_frames = self.get_gaussian_distributed_frames([path for path in os.listdir(frames_folder) if path != 'masks'])
 
         frames = []
         masks = []
@@ -86,8 +86,8 @@ class GroupedVideoDataset(Dataset):
             # convert from 3 to 1 channel
             masks_tensor = masks_tensor.mean(dim=1, keepdim=True)
             return frames_tensor, masks_tensor, label, patient_zone_id 
-        # if self.get_frames_chosen:
-        #     return frames_tensor, masks_tensor, label, patient_zone_id, chosen_frames
+        if self.get_frames_chosen:
+            return frames_tensor, label, patient_zone_id, chosen_frames
         return frames_tensor, label, patient_zone_id 
     
     def get_gaussian_distributed_frames(self, frame_paths):

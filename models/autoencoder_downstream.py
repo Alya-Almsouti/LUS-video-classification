@@ -9,9 +9,10 @@ from torchinfo import summary
 
 class DAE_Downstream(nn.Module):
     def __init__(self,encoder_model_cfg, embedding_dim=512, num_classes=4,img_size=224,
-                freeze_backbone=0,state_dict_path=None, video_aggregator='transformer'):
+                freeze_backbone=0,state_dict_path=None, video_aggregator='transformer', patch_agg = 'cls'):
         super().__init__()
-
+        self.patch_agg = patch_agg
+        
         self.video_aggregator = video_aggregator
 
         self.encoder = VisionTransformerAutoencoder(
@@ -29,7 +30,8 @@ class DAE_Downstream(nn.Module):
         )
 
         c_enc = encoder_model_cfg['encoder']['embed_dim']
-
+        if self.patch_agg == 'weighted_pooling':
+            self.patch_attn = nn.Linear(c_enc, 1)
         self.freeze_backbone = freeze_backbone
         if freeze_backbone > 0:  #freeze all when 1 or 2
             for p in self.encoder.parameters():
@@ -99,14 +101,19 @@ class DAE_Downstream(nn.Module):
 
         # run encoder once
         feats = self.encoder(x) #(B*T, num_patches+1, 768)
+        if len(feats) == 2:
+            feats = feats[0]
         # Apply mean pooling and concat with cls token
-        cls_token = feats[:, 0]  # (B*T, 768)
-        # frame_emb = feats[:, 1:].mean(dim=1)  # (B*T, 768)
-        # frame_emb = torch.cat([cls_token, frame_emb], dim=1)  # (B*T, 1536) 
-        frame_emb = cls_token  
-        
-        
 
+        if self.patch_agg == 'cls':
+            cls_token = feats[:, 0]  # (B*T, 768)
+            frame_emb = cls_token  
+        elif self.patch_agg == 'weighted_pooling':
+            patch_tokens = feats[:, 1:, :]           # (B*T, 196, c_enc)
+            scores = self.patch_attn(patch_tokens)   # (B*T, 196, 1)
+            weights = torch.softmax(scores, dim=1)   # normalize over patches
+            frame_emb = (weights * patch_tokens).sum(dim=1)  # (B*T, c_enc)
+     
         # # ---- add for Grad-CAM ----
         # self._cam_feats = encoder_final
         # self._cam_grads = None
@@ -118,8 +125,7 @@ class DAE_Downstream(nn.Module):
             frame_emb = self.linear_probe_layer(frame_emb) # (B*T, C_enc)
 
         frame_emb = self.frame_proj(frame_emb)  # (B*T, feat_dim)
-        if get_latent:
-            return frame_emb
+        frame_emb_save = frame_emb
         
         if self.video_aggregator == "transformer":
             frame_emb = frame_emb.view(B, T, -1)  # (B, T, D)
@@ -136,9 +142,9 @@ class DAE_Downstream(nn.Module):
 
             vid_emb = torch.cat([z[:, 0], z[:, 1:].mean(dim=1)], dim=-1)
             vid_emb = self.norm(vid_emb)
-            if get_latent:
-                return vid_emb
             logits = self.classifier(vid_emb)
+            if get_latent:
+                return {'vid_cls': z[:, 1:].mean(dim=1), 'images_cls_tokens': frame_emb_save, 'logit': logits}
 
         else:
             frame_emb = frame_emb.view(B, T, -1)  # (B, T, C_enc)

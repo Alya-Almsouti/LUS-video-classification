@@ -55,6 +55,7 @@ elif MACHINE == "machine108":
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "dae_downstream", #multitask
+    "patch_aggregation" : "weighted_pooling",
     # "backbone": "resnet18",
     # "video_aggregator": "transformer",
     
@@ -62,7 +63,7 @@ CFG: Dict[str, Any] = {
     # "average_and_concat": True,
     "seg_loss_weight": 0,
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_0",
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_base_768_2",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_7",
 
     "splits_dir": f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes",
     # "splits_dir": f"{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy",
@@ -75,7 +76,7 @@ CFG: Dict[str, Any] = {
     "max_len": 150,
     "batch_size": 2,
 
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "equal_batches": False,
@@ -174,7 +175,8 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
                                num_classes=cfg["num_classes"],
                                img_size=cfg["img_size"],
                                freeze_backbone=cfg["freeze_backbone"],
-                               state_dict_path=pretrained_model_state_path,).to(device)
+                               state_dict_path=pretrained_model_state_path,
+                               patch_agg=cfg["patch_aggregation"]).to(device)
     else:
         model = YNetVideoModel(
             feat_dim=cfg["embedding_dim"],
