@@ -95,14 +95,14 @@ CFG: Dict[str, Any] = {
     # "batch_size": 2,
 
     # training
-    'use_masks_loss': None,
-    # "use_masks_loss": {
-    #     "weight": 1.0,
-    #     "heads": (0,1,2,3,4,5),
-    #     "block_index": 7,
-    #     "smoothing_eps": 0.1,
-    #     "soft_loss":True
-    # },
+    # 'use_masks_loss': None,
+    "use_masks_loss": {
+        "weight": 1.0,
+        "heads": (0,1,2,3,4,5),
+        "block_index": 7,
+        "smoothing_eps": 0.1,
+        "soft_loss":True
+    },
     "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     # "epochs": 1,
@@ -261,6 +261,97 @@ def attn_multihead_side_dilation_loss_softened(
 
     return torch.stack(losses).mean()
 
+def attn_multihead_side_dilation_loss_softened_with_cls(
+    attn_full,          # (B,H,N,N)
+    masks,              # (B,1,224,224)
+    heads=(0,1,2,3),
+    dilate_every=2,
+    thr=0.1,
+    eps=0.1,
+    mask_attn_dir=None,
+    debug_p=0.01,
+    epoch=None,
+    step=None,
+    prefix="train",
+):
+    do_save = (mask_attn_dir is not None) and (random.random() < debug_p)
+    vis_heats, vis_attns, vis_heads = [], [], []
+    B, _, N, _ = attn_full.shape
+    device = attn_full.device
+
+    # ---- 14x14 binary ----
+    m14 = F.avg_pool2d(masks.to(device).float(), 16, 16)          # (B,1,14,14)
+    base = (m14 > thr).float()                                   # (B,1,14,14)
+
+    # ---- side mask (from first positive row down) ----
+    side = torch.zeros_like(base)
+    for b in range(B):
+        pos = (base[b, 0] > 0).nonzero()
+        if pos.numel():
+            side[b, 0, pos[:, 0].min():] = 1.0
+
+    # ---- gaussian blur ----
+    def get_gaussian_blur(mask, k=9, sigma_y=3.0, sigma_x=1.0):
+        c = torch.arange(k, device=device) - k // 2
+        yy, xx = torch.meshgrid(c, c, indexing="ij")
+
+        ker = torch.exp(-(xx**2)/(2*sigma_x**2) - (yy**2)/(2*sigma_y**2))
+
+        ker = (ker / ker.max())[None, None]   # center = 1
+
+        soft = F.conv2d(mask.float(), ker, padding=k // 2)
+        soft = soft / soft.amax(dim=(-1, -2), keepdim=True).clamp_min(1e-6)
+        return soft
+    
+    # one-step 8-neighborhood dilation
+    def dilate8(x):
+        return (F.conv2d((x > 0).float(), torch.ones(1,1,3,3, device=device), padding=1) > 0).float()
+
+    losses, cur = [], base
+    for idx, head_idx in enumerate(heads):
+        if idx != 0 and idx % dilate_every == 0:
+            cur = dilate8(cur)
+
+        soft = get_gaussian_blur(cur) * side                # (B,1,14,14)
+        v = soft.flatten(2).squeeze(1)                      # (B,196)
+
+        # ---- patch->patch target ----
+        heat = v[:, :, None] * v[:, None, :]                # (B,196,196)
+        heat = heat * (1 - eps) + 0.5 * eps
+        heat_probs = heat / heat.sum(dim=-1, keepdim=True).clamp_min(1e-6)
+
+        attn_pp = attn_full[:, head_idx, 1:, 1:].clamp(1e-6, 1 - 1e-6)
+        loss_pp = F.kl_div(attn_pp.log(), heat_probs, reduction="batchmean")
+        losses.append(loss_pp)
+
+        # ---- CLS -> patches (ALWAYS ON) ----
+        num_patches = v.size(-1)
+        target_cls = v * (1.0 - eps) + eps / float(num_patches)
+        target_cls = target_cls / target_cls.sum(dim=-1, keepdim=True).clamp_min(1e-6)
+
+        cls_attn = attn_full[:, head_idx, 0, 1:].clamp(1e-6, 1 - 1e-6)
+        loss_cls = F.kl_div(cls_attn.log(), target_cls, reduction="batchmean")
+
+        losses.append(loss_cls)        
+
+        if do_save:
+            # store ONLY batch element 0, and detach to avoid graph references
+            vis_heats.append(heat_probs[0].detach().cpu())
+            vis_attns.append(attn_pp[0].detach().cpu())
+            vis_heads.append(head_idx)
+        
+    if do_save:
+        tag = f"{prefix}_e{epoch:03d}_s{step:05d}"
+        maybe_save_attn_vs_heat_6heads(
+            heats=vis_heats,
+            attns=vis_attns,
+            head_ids=vis_heads,
+            mask_attn_dir=mask_attn_dir,
+            tag=tag,
+        )
+
+    return torch.stack(losses).mean()
+
 def attn_multihead_side_dilation_loss(
     attn_full,          # [B, H, N, N]
     masks,              # [B, 1, 224, 224] (or any multiple of 16)
@@ -405,7 +496,7 @@ def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int
             masks = batch[1].to(device, non_blocking=True)
             attn_full = model.blocks[cfg['use_masks_loss']['block_index']].attn.last_attn
             if "soft_loss" in cfg['use_masks_loss'] and cfg['use_masks_loss']['soft_loss']:
-                loss_attn =  attn_multihead_side_dilation_loss_softened(attn_full, masks, heads=cfg['use_masks_loss']['heads'], eps=cfg['use_masks_loss']['smoothing_eps'],mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
+                loss_attn =  attn_multihead_side_dilation_loss_softened_with_cls(attn_full, masks, heads=cfg['use_masks_loss']['heads'], eps=cfg['use_masks_loss']['smoothing_eps'],mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
             else:
                 loss_attn = attn_multihead_side_dilation_loss(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="train")
             loss = reconstruction_loss + cfg['use_masks_loss']['weight'] * loss_attn
@@ -452,7 +543,7 @@ def validate_one_epoch(model, loader, device, cfg, epoch: int, recon_vis_dir: st
             masks = batch[1].to(device, non_blocking=True)
             attn_full = model.blocks[cfg['use_masks_loss']['block_index']].attn.last_attn
             if "soft_loss" in cfg['use_masks_loss'] and cfg['use_masks_loss']['soft_loss']:
-                loss_attn =  attn_multihead_side_dilation_loss_softened(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="val")
+                loss_attn =  attn_multihead_side_dilation_loss_softened_with_cls(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="val")
             else:
                 loss_attn = attn_multihead_side_dilation_loss(attn_full, masks, heads=cfg['use_masks_loss']['heads'], mask_attn_dir=mask_attn_dir, epoch=epoch, step=step, prefix="val")
             loss = reconstruction_loss + cfg['use_masks_loss']['weight'] * loss_attn
@@ -752,7 +843,7 @@ def main():
     run_name = f"dae_{timestamp}"
 
     print("REMEBER TO CHANGE RUN NAME")
-    run_name = f'dae_base_{timestamp}'
+    run_name = f'dae_softened_block_7_with_cls{timestamp}'
     exp_name = run_name
 
     # resume_path = '/home/alyaalmsouti/VideoWise/checkpoints/dae_20260109_220615/fold_1/last.pt'
