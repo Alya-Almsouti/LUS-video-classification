@@ -11,7 +11,7 @@ import warnings
 warnings.simplefilter("error", FutureWarning)
 _USFM_EMB_DIM = 768
 _VIT_SMALL_EMB_DIM = 384
-
+_VIT_TINY_EMB_DIM = 192
 class SinusoidalPositionalEncoding(nn.Module):
     def __init__(self, embedding_dim: int, max_len: int = 150):
         super().__init__()
@@ -56,6 +56,8 @@ class Baseline(nn.Module):
             self.projection_layer = nn.Linear(embedding_dim, embedding_dim)
         elif self.backbone in ['vit_small']:
             self.projection_layer = nn.Linear(_VIT_SMALL_EMB_DIM, embedding_dim)
+        elif self.backbone in ['vit_tiny']:
+            self.projection_layer = nn.Linear(_VIT_TINY_EMB_DIM, embedding_dim)
 
         # freeze backbone to linear probe in the first few layers
         for p in self.image_encoder.parameters():
@@ -120,6 +122,8 @@ class Baseline(nn.Module):
 
         elif self.backbone == 'vit_small':
             self.image_encoder = timm.create_model("vit_small_patch16_224", pretrained=True, num_classes=0)
+        elif self.backbone == 'vit_tiny':
+            self.image_encoder = timm.create_model("vit_tiny_patch16_224",pretrained=True,num_classes=0)
 
 
         print('Loaded Baseline model with backbone: ', self.backbone)

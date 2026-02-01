@@ -55,7 +55,7 @@ elif MACHINE == "machine108":
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "dae_downstream", #multitask
-    "patch_aggregation" : "weighted_pooling",
+    "patch_aggregation" : "cls",
     # "backbone": "resnet18",
     # "video_aggregator": "transformer",
     
@@ -63,7 +63,7 @@ CFG: Dict[str, Any] = {
     # "average_and_concat": True,
     "seg_loss_weight": 0,
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_0",
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_7",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls",
 
     "splits_dir": f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes",
     # "splits_dir": f"{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy",
@@ -86,7 +86,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": -6,
+    "freeze_backbone": -8,
 
     "seed": 42,
     "patience": 20,

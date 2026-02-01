@@ -57,19 +57,19 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "baselines", 
 
-    "backbone":"vit_small",
+    "backbone":"vit_tiny",
     "video_aggregator": "weighted_pooling",
     "hierarchical" : False,
 
     # "resume" : f"{save_dir}/baselines_vit_small_transformer_equalbatches_2",
     # "resume_run_id":"ivwo1qa4",
     # data
-    "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}blines_vs_consolidations/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
 
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":4,
+    "num_classes":2,
 
     "equal_batches":False,
     "target_per_epoch":200,
@@ -462,7 +462,7 @@ def getDataLoaders(train_set, val_set, cfg):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"baselines_{cfg['backbone']}_{cfg['video_aggregator']}_2"
+    run_name = f"baselines_bline_cons_{cfg['backbone']}_{cfg['video_aggregator']}"
     if cfg['equal_batches']:
         run_name = run_name + '_equalbatches'
     if cfg['hierarchical']:
@@ -558,7 +558,7 @@ def main():
         train_loader, val_loader = getDataLoaders(train_set, val_set, cfg)
         
         # model
-        model = Baseline(backbone=cfg['backbone'], video_aggregator=cfg['video_aggregator'], hierarchical=cfg['hierarchical'])
+        model = Baseline(backbone=cfg['backbone'], video_aggregator=cfg['video_aggregator'], hierarchical=cfg['hierarchical'],num_classes = cfg['num_classes'])
         model.to(device)
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
@@ -567,7 +567,9 @@ def main():
             labels = train_set_frames.labels
         else:
             labels = train_set.labels
+        
         present_classes = np.unique(labels)
+        # print('number or present classes:', present_classes)
 
         cw_present = compute_class_weight(
             class_weight="balanced",
