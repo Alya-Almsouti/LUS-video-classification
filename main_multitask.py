@@ -76,7 +76,7 @@ CFG: Dict[str, Any] = {
     "max_len": 150,
     "batch_size": 2,
 
-    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "equal_batches": False,
@@ -86,7 +86,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": -8,
+    "freeze_backbone": 1,
 
     "seed": 42,
     "patience": 20,

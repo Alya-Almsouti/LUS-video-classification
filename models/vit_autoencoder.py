@@ -181,7 +181,7 @@ class VisionTransformerAutoencoder(nn.Module):
         return imgs
 
     # --- forward passes ---
-    def forward_encoder(self, imgs):
+    def forward_encoder(self, imgs, get_latent=False):
         x = self.patch_embed(imgs)  # [N, L, E]
 
         if self.use_cls_token:
@@ -191,10 +191,16 @@ class VisionTransformerAutoencoder(nn.Module):
             x = torch.cat((cls, x), dim=1)  # [N, 1+L, E]
         else:
             x = x + self.pos_embed  # [N, L, E]
-
+        if get_latent:
+            embeddings_through_blocks = []
+            embeddings_through_blocks.append(x)
         for blk in self.blocks:
             x = blk(x)
+            if get_latent:
+                embeddings_through_blocks.append(x)
         x = self.norm(x)
+        if get_latent:
+            return x, embeddings_through_blocks
         return x
 
     def forward_decoder(self, x):
@@ -226,12 +232,16 @@ class VisionTransformerAutoencoder(nn.Module):
         loss = (pred - target) ** 2
         return loss.mean()
 
-    def forward(self, imgs, noisy_imgs=None, get_latent = False):
+    def forward(self, imgs, noisy_imgs=None, get_latent = False, get_embed_latent=False):
         if noisy_imgs is None:
             noisy_imgs = imgs
+        if get_embed_latent:
+            latent, embeddings_through_blocks = self.forward_encoder(noisy_imgs, get_latent=True)
         latent = self.forward_encoder(noisy_imgs)
 
         if not self.with_decoder:
+            if get_embed_latent:
+                return latent, embeddings_through_blocks
             return latent
         pred = self.forward_decoder(latent)   # [N, L, p*p*C]
         loss = self.forward_loss(imgs, pred)
