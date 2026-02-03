@@ -71,7 +71,7 @@ CFG: Dict[str, Any] = {
 
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":4,
+    "num_classes":2,
 
     "equal_batches":False,
     "target_per_epoch":200,
@@ -465,7 +465,7 @@ def getDataLoaders(train_set, val_set, cfg):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"binary_healthy_vs_not_{cfg['backbone']}_{cfg['video_aggregator']}"
+    run_name = f"baselines_{cfg['backbone']}_{cfg['video_aggregator']}"
     if cfg['equal_batches']:
         run_name = run_name + '_equalbatches_2'
     if cfg['hierarchical'] is not None:
@@ -570,7 +570,9 @@ def main():
             labels = train_set_frames.labels
         else:
             labels = train_set.labels
+        
         present_classes = np.unique(labels)
+        # print('number or present classes:', present_classes)
 
         cw_present = compute_class_weight(
             class_weight="balanced",
