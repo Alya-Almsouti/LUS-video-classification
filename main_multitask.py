@@ -65,18 +65,18 @@ CFG: Dict[str, Any] = {
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_0",
     "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls",
 
-    "splits_dir": f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes",
+    "splits_dir": f"{dataset_root_dir}blines_vs_consolidations/5_fold/4_Classes",
     # "splits_dir": f"{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy",
     "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
     "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
 
     "n_splits": 5,
     "img_size": 224,
-    "num_classes": 4,
+    "num_classes": 2,
     "max_len": 150,
     "batch_size": 2,
 
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "equal_batches": False,
@@ -86,7 +86,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": 1,
+    "freeze_backbone": -13,
 
     "seed": 42,
     "patience": 20,
@@ -329,7 +329,7 @@ def main():
 
     cfg = CFG.copy()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"daedownstream_{cfg['freeze_backbone']}_{timestamp}"
+    run_name = f"daedownstream_binary_bc_{cfg['freeze_backbone']}_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split("/")[-1]
