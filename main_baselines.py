@@ -58,13 +58,15 @@ CFG: Dict[str, Any] = {
     "project": "baselines", 
 
     "backbone":"vit_small",
-    "video_aggregator": "weighted_pooling",
-    "hierarchical" : False,
+    "video_aggregator": "transformer",
+    # "hierarchical" : None,
+    "hierarchical" : {"alpha_binary":2, "alpha_subtype":1},
 
-    # "resume" : f"{save_dir}/baselines_vit_small_transformer_equalbatches_2",
-    # "resume_run_id":"ivwo1qa4",
+    # "resume" : f"{save_dir}/binary_baselines_vit_small_majority_vote",
+    # "resume_run_id":"4p22x5sg",
     # data
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
+    # "splits_dir":f'{dataset_root_dir}healthy_vs_not',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
 
     "n_splits" : 5,
@@ -99,7 +101,7 @@ CFG: Dict[str, Any] = {
 }
 
 # define global critertion if hierarchical
-if CFG['hierarchical']:
+if CFG['hierarchical'] is not None:
     binary_criterion, subtype_criterion = None, None
 
 WANDB_KEYS = ["backbone","video_aggregator","equal_batches", "hierarchical"]
@@ -109,10 +111,11 @@ wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 # =========================
 # Train / Val loops
 # =========================
-def get_hierarchical_loss_and_pred(out, labels):
+def get_hierarchical_loss_and_pred(out, labels, cfg):
     logits_binary, logits_subtype = out  # (B, 2), (B, 3)
     # binary target: 0 = healthy, 1 = unhealthy
     is_unhealthy = (labels != 0).long()
+    # is_unhealthy has 0 when label is 0 and 1 when label is otherwise
     loss_binary = binary_criterion(logits_binary, is_unhealthy)
     # subtype loss only on unhealthy samples
     mask_unhealthy = is_unhealthy == 1
@@ -123,7 +126,7 @@ def get_hierarchical_loss_and_pred(out, labels):
         )
     else:
         loss_subtype = torch.tensor(0.0, device=labels.device)
-    alpha_binary, alpha_subtype = 1.5, 1
+    alpha_binary, alpha_subtype = cfg["hierarchical"]["alpha_binary"], cfg["hierarchical"]["alpha_subtype"]
     loss = alpha_binary*loss_binary + alpha_subtype * loss_subtype
 
     with torch.no_grad():
@@ -158,8 +161,8 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
 
         logits = model(images, attn_mask)
 
-        if cfg['hierarchical']:
-            loss, preds = get_hierarchical_loss_and_pred(logits, labels)
+        if cfg['hierarchical'] is not None:
+            loss, preds = get_hierarchical_loss_and_pred(logits, labels, cfg)
 
         else:
             loss = criterion(logits, labels)
@@ -316,8 +319,8 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
 
         logits = model(images, attn_mask)
 
-        if cfg['hierarchical']:
-            loss, preds = get_hierarchical_loss_and_pred(logits, labels)
+        if cfg['hierarchical'] is not None:
+            loss, preds = get_hierarchical_loss_and_pred(logits, labels, cfg)
             
         else:
             loss = criterion(logits, labels)
@@ -462,10 +465,10 @@ def getDataLoaders(train_set, val_set, cfg):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"baselines_{cfg['backbone']}_{cfg['video_aggregator']}_2"
+    run_name = f"binary_healthy_vs_not_{cfg['backbone']}_{cfg['video_aggregator']}"
     if cfg['equal_batches']:
-        run_name = run_name + '_equalbatches'
-    if cfg['hierarchical']:
+        run_name = run_name + '_equalbatches_2'
+    if cfg['hierarchical'] is not None:
         run_name = run_name + '_hierarchical'
     resume_path = cfg.get("resume")
     if resume_path:
@@ -558,7 +561,7 @@ def main():
         train_loader, val_loader = getDataLoaders(train_set, val_set, cfg)
         
         # model
-        model = Baseline(backbone=cfg['backbone'], video_aggregator=cfg['video_aggregator'], hierarchical=cfg['hierarchical'])
+        model = Baseline(num_classes=cfg['num_classes'], backbone=cfg['backbone'], video_aggregator=cfg['video_aggregator'], hierarchical=cfg['hierarchical'])
         model.to(device)
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 

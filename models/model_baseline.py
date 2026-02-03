@@ -45,7 +45,7 @@ class Baseline(nn.Module):
         self.backbone=backbone
         self.video_aggregator=video_aggregator
 
-        self.hierarchical = hierarchical
+        self.hierarchical = hierarchical is not None
 
         # === IMAGE ENCODER ==============================
         self._init_image_encoder()
