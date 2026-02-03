@@ -71,7 +71,7 @@ CFG: Dict[str, Any] = {
 
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":2,
+    "num_classes":4,
 
     "equal_batches":False,
     "target_per_epoch":200,
