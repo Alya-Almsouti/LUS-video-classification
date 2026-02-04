@@ -81,6 +81,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
             total_samples_seg += n_selected
         else:
             loss = cls_loss
+            
         loss.backward()
         optimizer.step()
 

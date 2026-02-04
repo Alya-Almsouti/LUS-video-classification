@@ -23,11 +23,11 @@ from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
 
 # --- your modules ---
-from datasets.dataset import GroupedVideoDataset, collate_videos
+from video_datasets.dataset import GroupedVideoDataset, collate_videos
 from models.model_vit import HicoTransfromer
 from models.model import Hico1DCNN
 from models.model_vit_radon import HicoTransfromerRadon
-
+from models.model_baseline import Baseline
 from tqdm import tqdm
 
 def build_transforms(img_size: int):
@@ -43,6 +43,11 @@ def build_transforms(img_size: int):
     )
 def make_model(cfg, device):
     # Fill sensible defaults if missing
+
+    model = Baseline(backbone=cfg['backbone'], video_aggregator=cfg['video_aggregator'], hierarchical=cfg['hierarchical'],num_classes = cfg['num_classes'])
+    model.to(device)
+    return model
+
     backbone = cfg.get("backbone", "hico")
     add_new_dropout_layer = cfg.get("add_new_dropout_layer", True)
     p_proj = cfg.get("p_proj_dropout", 0.5)
@@ -123,8 +128,8 @@ def evaluate_fold(cfgb, cfgc,cfgh, fold, exp_dir_bline, exp_dir_cons,exp_dir_hea
     os.makedirs(out_dir, exist_ok=True)
 
     # --- data split: read the same CSVs used in training ---
-    splits_dir = '/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/4_Classes'
-    frames_root = '/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames'
+    splits_dir = '/data/alyaalmsouti/lungus_dataset/removed_healthy_from_unhealthy_new/5_fold/4_Classes'
+    frames_root = '/data/alyaalmsouti/lungus_dataset/Lung_Database_Frames'
     csv_splits = pd.read_csv(os.path.join(splits_dir, "splits.csv"))
     labels_df = pd.read_csv(os.path.join(splits_dir, "data_patient_zone_with_labels.csv"))
 
@@ -142,7 +147,6 @@ def evaluate_fold(cfgb, cfgc,cfgh, fold, exp_dir_bline, exp_dir_cons,exp_dir_hea
         labels_df,
         max_len,
         num_classes,
-        add_radon,
         transform=test_tf,
     )
     if multiple_passes:
@@ -176,7 +180,7 @@ def evaluate_fold(cfgb, cfgc,cfgh, fold, exp_dir_bline, exp_dir_cons,exp_dir_hea
         modelh = make_model(cfgh, device)
 
         ckpt_pathh = os.path.join(exp_dir_healthy, f"fold_{fold}", "best.pt")
-        ckpth = torch.load(ckpt_pathh, map_location=device)
+        ckpth = torch.load(ckpt_pathh, map_location=device, weights_only=True)
         missing, unexpected = modelh.load_state_dict(ckpth["model_state"], strict=False)
         modelh.eval()
         
@@ -184,10 +188,10 @@ def evaluate_fold(cfgb, cfgc,cfgh, fold, exp_dir_bline, exp_dir_cons,exp_dir_hea
     # if not os.path.isfile(ckpt_path):
         # raise FileNotFoundError(f"[fold {fold}] best.pt not found: {ckpt_path}")
 
-    ckptb = torch.load(ckpt_pathb, map_location=device)
+    ckptb = torch.load(ckpt_pathb, map_location=device,weights_only=True)
     missing, unexpected = modelb.load_state_dict(ckptb["model_state"], strict=False)
 
-    ckptc = torch.load(ckpt_pathc, map_location=device)
+    ckptc = torch.load(ckpt_pathc, map_location=device,weights_only=True)
     missing, unexpected = modelc.load_state_dict(ckptc["model_state"], strict=False)
     if missing:
         print(f"[Warn][fold {fold}] Missing keys: {missing}")
@@ -206,7 +210,6 @@ def evaluate_fold(cfgb, cfgc,cfgh, fold, exp_dir_bline, exp_dir_cons,exp_dir_hea
 
     for batch in tqdm(test_loader, desc=f"Fold {fold}"):
         
-        images = batch[0].to(device, non_blocking=True)
         images = batch[0].to(device, non_blocking=True)
         labels = batch[2].to(device, non_blocking=True)
         attn_mask = batch[3].to(device, non_blocking=True)
