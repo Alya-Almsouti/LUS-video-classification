@@ -44,7 +44,7 @@ dataset_root_dir="/data/alyaalmsouti/lungus_dataset/"
 if MACHINE == "HPC":
     # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
-    dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
+    dataset_root_dir="/l/users/alya.almsouti/"
     base_checkpoints_path = '/l/users/alya.almsouti/'
 
 elif MACHINE == "machine108":
@@ -59,19 +59,21 @@ CFG: Dict[str, Any] = {
 
     "backbone":"vit_small",
     "video_aggregator": "transformer",
-    # "hierarchical" : None,
-    "hierarchical" : {"alpha_binary":2, "alpha_subtype":1},
+    "hierarchical" : None,
+    # "hierarchical" : {"alpha_binary":2, "alpha_subtype":1},
 
-    # "resume" : f"{save_dir}/binary_baselines_vit_small_majority_vote",
-    # "resume_run_id":"4p22x5sg",
+
+    # "resume" : f"{save_dir}/binary_baselines_usfm_transformer",
+    # "resume_run_id":"36gmxcux",
     # data
-    "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
-    # "splits_dir":f'{dataset_root_dir}healthy_vs_not',
-    "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
+    "splits_dir":f'{dataset_root_dir}caracat1k',
+    # "splits_dir":f'{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy/5_fold/4_Classes',
+    # "splits_dir":f'{dataset_root_dir}consolidations_vs_not',
+    "frames_root":f'{dataset_root_dir}caracat1k_with_idle',
 
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":4,
+    "num_classes":13,
 
     "equal_batches":False,
     "target_per_epoch":200,
@@ -465,7 +467,7 @@ def getDataLoaders(train_set, val_set, cfg):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"baselines_{cfg['backbone']}_{cfg['video_aggregator']}"
+    run_name = f"catarackt1k{cfg['backbone']}_{cfg['video_aggregator']}"
     if cfg['equal_batches']:
         run_name = run_name + '_equalbatches_2'
     if cfg['hierarchical'] is not None:
@@ -519,7 +521,7 @@ def main():
         ckpt = torch.load(ckpt_path, map_location=device,weights_only=True)
         cfg_old = ckpt.get("cfg", cfg)
         cfg = {**cfg_old, "resume_run_id": cfg["resume_run_id"]}
-        # cfg['hierarchical'] = False
+        cfg['hierarchical'] = None
         print(f"Resuming from: {resume_path} fold: {start_fold} with runname: {run_name} and resume_run id: {cfg['resume_run_id']}" )
 
     config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
@@ -527,11 +529,13 @@ def main():
     with open(config_path, "w") as f:
         json.dump(cfg, f, indent=4)
     print(f"Config saved to {config_path}")
-
+    # start_fold = 3
+    # print("STARTING FROM FOLD # CHANGE LATER")
     best_val_metrics, corresponding_train_metrics = {}, {}
     for fold in range(start_fold, cfg["n_splits"]):
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
+        print('val_set_ids', val_set_ids)
     
         train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms)
         val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],transform=val_transforms)
@@ -579,7 +583,7 @@ def main():
             classes=present_classes,
             y=np.array(labels),
         )
-
+        print("present_classes", present_classes)
         # expand to full length = num_classes; set 0 for absent classes
         full_weights = np.zeros(cfg["num_classes"], dtype=np.float32)
         full_weights[present_classes] = cw_present.astype(np.float32)
