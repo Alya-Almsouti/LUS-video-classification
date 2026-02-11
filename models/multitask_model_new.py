@@ -3,7 +3,7 @@ import torch
 import torch.nn as nn
 import segmentation_models_pytorch as smp
 from models.model_baseline import SinusoidalPositionalEncoding
-from main_multitask_segmentation import segmentation_loss_skip_empty
+
 def load_encoder_from_unet_ckpt(encoder, ckpt_path):
     ckpt = torch.load(ckpt_path, map_location="cpu")
     state_dict = ckpt["model_state"]
@@ -83,8 +83,12 @@ class YNetVideoModelNew(nn.Module):
         
     def enable_full_finetuning(self, partial_unfreeze = False):
         """Unfreeze encoder"""
-        for p in self.encoder.parameters():
-            p.requires_grad = True
+  
+        for name, module in self.encoder.named_children():
+            if name in ['layer4', 'layer3']:
+                for p in module.parameters():
+                        p.requires_grad = True
+                print(name)
 
     def forward(self, videos, attn_mask):
         """
@@ -160,7 +164,7 @@ class YNetVideoModelNew(nn.Module):
         return seg_logits, logits
          
        
-
+from utils.core import count_trainable_params
 def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -173,45 +177,46 @@ def main():
         use_masks=True, 
     ).to(device)
     model.train()
+    # model.enable_full_finetuning()
+    print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
+    # # dummy input
+    # B, T, C, H, W = 2, 150, 3, 128, 128
+    # seg_target = torch.zeros(B, T, 1, H, W)
+    # seg_target[0, 1:20, :, 20:40, 20:40] = 1.0
+    # seg_target[1, 3:5, :, 10:30, 10:30] = 1.0
+    # tgt_flat  = seg_target.reshape(B * T, seg_target.shape[2], seg_target.shape[3], seg_target.shape[4])
+    # print(tgt_flat.shape)
+    # has_foreground = tgt_flat.view(B * T, -1).sum(dim=1) > 0
+    # n_selected = int(has_foreground.sum().item())
+    # print(n_selected)
+    # videos = torch.randn(B, T, C, H, W, device=device)
 
-    # dummy input
-    B, T, C, H, W = 2, 150, 3, 128, 128
-    seg_target = torch.zeros(B, T, 1, H, W)
-    seg_target[0, 1:20, :, 20:40, 20:40] = 1.0
-    seg_target[1, 3:5, :, 10:30, 10:30] = 1.0
-    tgt_flat  = seg_target.reshape(B * T, seg_target.shape[2], seg_target.shape[3], seg_target.shape[4])
-    print(tgt_flat.shape)
-    has_foreground = tgt_flat.view(B * T, -1).sum(dim=1) > 0
-    n_selected = int(has_foreground.sum().item())
-    print(n_selected)
-    videos = torch.randn(B, T, C, H, W, device=device)
+    # # padding_mask: True == valid frame. here make all frames valid for simplicity.
+    # padding_mask = torch.ones(B, T, dtype=torch.bool, device=device)
 
-    # padding_mask: True == valid frame. here make all frames valid for simplicity.
-    padding_mask = torch.ones(B, T, dtype=torch.bool, device=device)
+    # # forward
+    # seg_logits, logits = model(videos, padding_mask)
+    # print("seg_logits.shape:", seg_logits.shape)  # (B, T, num_seg_classes, H, W)
+    # print("logits.shape:", logits.shape)          # (B, num_classes)
 
-    # forward
-    seg_logits, logits = model(videos, padding_mask)
-    print("seg_logits.shape:", seg_logits.shape)  # (B, T, num_seg_classes, H, W)
-    print("logits.shape:", logits.shape)          # (B, num_classes)
+    # # dummy targets & loss
+    # # classification target
+    # targets_cls = torch.randint(0, logits.size(1), (B,), device=device, dtype=torch.long)
+    # cls_loss = nn.CrossEntropyLoss()(logits, targets_cls)
 
-    # dummy targets & loss
-    # classification target
-    targets_cls = torch.randint(0, logits.size(1), (B,), device=device, dtype=torch.long)
-    cls_loss = nn.CrossEntropyLoss()(logits, targets_cls)
+    # # segmentation target (binary for num_seg_classes=1)
+    # # seg_target = torch.zeros_like(seg_logits, device=device)
+    # # seg_loss = nn.BCEWithLogitsLoss(reduction="sum")(seg_logits, seg_target)
+    # seg_loss, n_selected, dice  = segmentation_loss_skip_empty(seg_logits, seg_target)
+    # print("Frames with foreground:", n_selected)
+    # print("Dice:", dice)
+    # print(cls_loss, seg_loss)
+    # loss = cls_loss + seg_loss
+    # print("loss:", loss.item())
 
-    # segmentation target (binary for num_seg_classes=1)
-    # seg_target = torch.zeros_like(seg_logits, device=device)
-    # seg_loss = nn.BCEWithLogitsLoss(reduction="sum")(seg_logits, seg_target)
-    seg_loss, n_selected, dice  = segmentation_loss_skip_empty(seg_logits, seg_target)
-    print("Frames with foreground:", n_selected)
-    print("Dice:", dice)
-    print(cls_loss, seg_loss)
-    loss = cls_loss + seg_loss
-    print("loss:", loss.item())
-
-    # backward
-    loss.backward()
-    print("backward succeeded; sample grad (classifier.weight.mean):", model.head.weight.grad.mean().item())
+    # # backward
+    # loss.backward()
+    # print("backward succeeded; sample grad (classifier.weight.mean):", model.head.weight.grad.mean().item())
 
 if __name__ == "__main__":
     main()
