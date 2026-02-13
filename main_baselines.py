@@ -66,14 +66,14 @@ CFG: Dict[str, Any] = {
     # "resume" : f"{save_dir}/binary_baselines_usfm_transformer",
     # "resume_run_id":"36gmxcux",
     # data
-    "splits_dir":f'{dataset_root_dir}caracat1k',
+    "splits_dir":f'/l/users/alya.almsouti/RGBVideos',
     # "splits_dir":f'{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy/5_fold/4_Classes',
     # "splits_dir":f'{dataset_root_dir}consolidations_vs_not',
-    "frames_root":f'{dataset_root_dir}caracat1k_with_idle',
+    "frames_root":f'/l/users/alya.almsouti/RGBVideos/all_rgb_frames',
 
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":13,
+    "num_classes":4,
 
     "equal_batches":False,
     "target_per_epoch":200,
@@ -467,7 +467,7 @@ def getDataLoaders(train_set, val_set, cfg):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"catarackt1k{cfg['backbone']}_{cfg['video_aggregator']}"
+    run_name = f"uav4{cfg['backbone']}_{cfg['video_aggregator']}"
     if cfg['equal_batches']:
         run_name = run_name + '_equalbatches_2'
     if cfg['hierarchical'] is not None:
@@ -529,8 +529,6 @@ def main():
     with open(config_path, "w") as f:
         json.dump(cfg, f, indent=4)
     print(f"Config saved to {config_path}")
-    # start_fold = 3
-    # print("STARTING FROM FOLD # CHANGE LATER")
     best_val_metrics, corresponding_train_metrics = {}, {}
     for fold in range(start_fold, cfg["n_splits"]):
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()

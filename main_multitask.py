@@ -63,20 +63,22 @@ CFG: Dict[str, Any] = {
     # "average_and_concat": True,
     "seg_loss_weight": 0,
     # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_0",
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls_hmbd420260212_165026",
 
-    "splits_dir": f"{dataset_root_dir}blines_vs_consolidations/5_fold/4_Classes",
+    "splits_dir": f"/home/alya.almsouti/.cache/kagglehub/",
     # "splits_dir": f"{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy",
-    "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
-    "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
+    # "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
+    "frames_root": f"",
+    # "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
+    "mask_paths_csv_path": f"/home/alya.almsouti/.cache/kagglehub/mask_folder_paths.csv",
 
     "n_splits": 5,
     "img_size": 224,
-    "num_classes": 2,
+    "num_classes": 4,
     "max_len": 150,
     "batch_size": 2,
 
-    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "equal_batches": False,
@@ -329,7 +331,7 @@ def main():
 
     cfg = CFG.copy()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"daedownstream_binary_bc_{cfg['freeze_backbone']}_{timestamp}"
+    run_name = f"daedownstream_hmbd51_{cfg['freeze_backbone']}_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split("/")[-1]
@@ -363,7 +365,7 @@ def main():
 
 
     mask_paths_df = configure_mask_df(cfg)
-    splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits.csv"))
+    splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits_4.csv"))
     labels_df = pd.read_csv(os.path.join(cfg["splits_dir"], "data_patient_zone_with_labels.csv"))
 
     # If im resuming block
@@ -393,7 +395,7 @@ def main():
         fold_list = [args.fold]
     else:
         fold_list = list(range(cfg["n_splits"]))
-    fold_list = [3]
+    # fold_list = [3]
     # If i want to resume its different idk
     for fold in fold_list:
         train_one_fold(

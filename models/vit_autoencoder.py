@@ -237,7 +237,8 @@ class VisionTransformerAutoencoder(nn.Module):
             noisy_imgs = imgs
         if get_embed_latent:
             latent, embeddings_through_blocks = self.forward_encoder(noisy_imgs, get_latent=True)
-        latent = self.forward_encoder(noisy_imgs)
+        else:
+            latent = self.forward_encoder(noisy_imgs)
 
         if not self.with_decoder:
             if get_embed_latent:

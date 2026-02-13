@@ -70,9 +70,12 @@ CFG: Dict[str, Any] = {
     # "resume_run_id":"9d9kav14",
     # data
     "videos_used":"all_masks", # everything, all_masks :only frames with masks, all_annotated_masks: only frames with annotated masks
-    "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
-    'splits_dir': f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv',
-    "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
+    "mask_paths_csv":f'/home/alya.almsouti/.cache/kagglehub/mask_folder_paths.csv',
+    # "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
+    'splits_dir': f'/home/alya.almsouti/.cache/kagglehub/splits.csv',
+    # 'splits_dir': f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv',
+    "frames_root":f'',
+    # "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "img_size": 224,
     "num_workers":2,
     "batch_size": 128,
@@ -103,7 +106,7 @@ CFG: Dict[str, Any] = {
         "smoothing_eps": 0.1,
         "soft_loss":True
     },
-    "device": "cuda:1" if torch.cuda.is_available() else "cpu",
+    "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     # "epochs": 1,
     "learning_rate": 1e-4,
@@ -785,12 +788,12 @@ def _run_fold(fold: int, gpu_id: int, cfg: Dict[str, Any], run_name: str, exp_na
     if cfg["videos_used"] != "everything":
         mask_paths_df = mask_paths_df[mask_paths_df["valid"]]
 
-    mask_paths_df["mask_path"] = mask_paths_df["mask_path"].str.replace(
-        "/data/nvme1/alyaalmsouti/Lung_Database_Point",
-        cfg["frames_root"],
-        regex=False,
-    )
-    mask_paths_df["mask_path"] = mask_paths_df["mask_path"].str.replace(r"/z(\d+)/", r"/Z\1/", regex=True)
+    # mask_paths_df["mask_path"] = mask_paths_df["mask_path"].str.replace(
+    #     "/data/nvme1/alyaalmsouti/Lung_Database_Point",
+    #     cfg["frames_root"],
+    #     regex=False,
+    # )
+    # mask_paths_df["mask_path"] = mask_paths_df["mask_path"].str.replace(r"/z(\d+)/", r"/Z\1/", regex=True)
     mask_paths_df["patient"] = (
         mask_paths_df["patient_zone_id"]
         .astype(str)
@@ -804,6 +807,7 @@ def _run_fold(fold: int, gpu_id: int, cfg: Dict[str, Any], run_name: str, exp_na
     all_val_set_ids = splits_csv[splits_csv["split"] == fold]["Patient_ID"].tolist()
     val_set_ids = [p for p in all_val_set_ids if p in patients]
     train_set_ids = [p for p in patients if p not in val_set_ids]
+    print(val_set_ids)
     # print("RMOVE HERE ALSO")
     # val_set_ids = val_set_ids[:2]
     # train_set_ids = train_set_ids[:2]
@@ -843,7 +847,7 @@ def main():
     run_name = f"dae_{timestamp}"
 
     print("REMEBER TO CHANGE RUN NAME")
-    run_name = f'dae_softened_block_7_with_cls{timestamp}'
+    run_name = f'dae_softened_block_7_with_cls_hmbd4{timestamp}'
     exp_name = run_name
 
     # resume_path = '/home/alyaalmsouti/VideoWise/checkpoints/dae_20260109_220615/fold_1/last.pt'
@@ -912,7 +916,8 @@ def main():
     folds = len(splits_csv['split'].unique())
 
     print("RUN ONLY Third FOLD")
-    fold_list = [3]
+    # fold_list = [3]
+    fold_list = range(folds)
     for fold in fold_list:
         print('FOLD', fold)
         # train_set_ids = mask_paths_df.iloc[train_idx]["patient"].unique().tolist()
