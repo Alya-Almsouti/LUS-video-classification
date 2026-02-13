@@ -14,24 +14,24 @@ import numpy as np
 from timm.data.transforms import str_to_pil_interp
 from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 import segmentation_models_pytorch as smp
-from video_datasets.mask_dataset import GroupedVideoDataset
-from utils import set_seed, count_trainable_params
+from utils.core import set_seed, count_trainable_params
 import torch.nn.functional as F
 from tqdm import tqdm 
 import shutil
 # --- minimal config (reuse values from your training script) ---
 CFG = {
-    "splits_dir":"/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/5_Classes/splits.csv",
-    "labels_dir": "/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/5_Classes/data_patient_zone_with_labels.csv",
-    "masks_csv_path": "/home/alyaalmsouti/lungus_dataset/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv",
-    "frames_root": "/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames",
-    "img_size": 256,
+    
+    "splits_dir":"/data/alyaalmsouti/lungus_dataset/removed_healthy_from_unhealthy_new/5_fold/5_Classes/splits.csv",
+    "labels_dir": "/data/alyaalmsouti/lungus_dataset/removed_healthy_from_unhealthy_new/5_fold/4_Classes/data_patient_zone_with_labels.csv",
+    "masks_csv_path": "/data/alyaalmsouti/lungus_dataset/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv",
+    "frames_root": "/data/alyaalmsouti/lungus_dataset/Lung_Database_Frames",
+    "img_size": 224,
     "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "batch_size": 32,
     "num_workers": 2,
     "backbone": "resnet18",
     # "state_dict_path": "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251230_171852/fold_3/best.pt",
-    "state_dict_path": "/home/alyaalmsouti/VideoWise/checkpoints/unet_20251231_222423/fold_1/best.pt",
+    "state_dict_path": "/data/alyaalmsouti/checkpoints/unet_new_20260211_091530/fold_1/best.pt",
     "save_dir": "/home/alyaalmsouti/VideoWise/predictions",
     "threshold": 0.5,
     "seed": 42,
@@ -73,9 +73,9 @@ def dice_score(preds, targets, eps=1e-7):
 def load_checkpoint_to_model(model, ckpt_path, device):
     ckpt = torch.load(ckpt_path, map_location=device, weights_only = True)
     if isinstance(ckpt, dict) and "model_state" in ckpt:
-        model.load_state_dict(ckpt["model_state"])
+        model.load_state_dict(ckpt["model_state"], strict = True)
     else:
-        model.load_state_dict(ckpt)
+        model.load_state_dict(ckpt, strict = True)
     return model
 
 def main():
@@ -116,8 +116,8 @@ def main():
     predictions_save_path = 'predictions/videos'
     os.makedirs(predictions_save_path, exist_ok = True)
     # in_valid_ids_subset = in_valid_ids[:100]
-    for patient_zone_id in tqdm(in_valid_ids, total=len(in_valid_ids), desc = "Processing"):
-        frames_folder_path = os.path.join("/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames", *patient_zone_id.split('_'))
+    for i, patient_zone_id in tqdm(enumerate(in_valid_ids), total=len(in_valid_ids), desc = "Processing"):
+        frames_folder_path = os.path.join("/data/alyaalmsouti/lungus_dataset/Lung_Database_Frames", *patient_zone_id.split('_'))
 
         
     # for _, row in tqdm(labels_df_15.iterrows(), total=len(labels_df_15), desc = "Processing"):
@@ -215,7 +215,9 @@ def main():
             for frame in frames_to_write:
                 writer.append_data(frame)
         print(f"Saved video: {os.path.join(predictions_save_path, f'{patient_zone_id}.mp4')}")
-        # break
+        
+        if i>= 10:
+            break
 # 
 
 

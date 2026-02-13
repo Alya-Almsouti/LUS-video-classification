@@ -25,9 +25,10 @@ from utils.core import *
 from utils.core import _metrics_from_preds
 from video_datasets.dataset import GroupedVideoDataset, collate_videos, FixedMixStratifiedBatchSampler
 from video_datasets.frame_dataset import FrameDataset
-from models.model_baseline import Baseline
+from models.multitask_model_new import YNetVideoModelNew
 import torch.nn.functional as F
 import segmentation_models_pytorch as smp
+from utils.train import configure_mask_df
 # =========================
 # Config
 # =========================
@@ -60,8 +61,8 @@ CFG: Dict[str, Any] = {
     "encoder":"resnet18",
     "video_aggregator": "transformer",
 
-    # "resume" : f"{save_dir}/binary_baselines_vit_small_majority_vote",
-    # "resume_run_id":"4p22x5sg",
+    # "resume" : f"{save_dir}/multitask_segmentation_3_resnet18_transformer",
+    # "resume_run_id":"8nh4ngdr",
 
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -73,7 +74,7 @@ CFG: Dict[str, Any] = {
     "batch_size": 2,
     "seg_loss_weight": 0,
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,
@@ -91,10 +92,12 @@ CFG: Dict[str, Any] = {
 
     "embedding_dim": 512,
     "save_dir": save_dir,
+
+    "pretrained_model_folder": "/data/alyaalmsouti/checkpoints/unet_new_20260211_091530"
 }
 
 
-WANDB_KEYS = ["backbone","video_aggregator","seg_loss_weight"]
+WANDB_KEYS = ["encoder","video_aggregator","seg_loss_weight"]
 wandb_cfg = {k: CFG[k] for k in WANDB_KEYS if k in CFG}
 
 _bce_loss = nn.BCEWithLogitsLoss()
@@ -115,11 +118,9 @@ def segmentation_loss_skip_empty(seg_logits, seg_target):
 
     pred_flat = seg_logits.reshape(B * T, seg_logits.shape[2], seg_logits.shape[3], seg_logits.shape[4])
     tgt_flat  = seg_target.reshape(B * T, seg_target.shape[2], seg_target.shape[3], seg_target.shape[4])
-    print('tgt_flat:', tgt_flat.shape)
 
     has_foreground = tgt_flat.view(B * T, -1).sum(dim=1) > 0
     n_selected = int(has_foreground.sum().item())
-    print('n_selected', n_selected)
 
     if n_selected == 0:
         device = pred_flat.device
@@ -545,6 +546,7 @@ def main():
         ]
     )
     # get 5 cross fold information
+    mask_paths_df = configure_mask_df(cfg)
     labels_csv_path = os.path.join(cfg["splits_dir"], 'data_patient_zone_with_labels.csv')
     csv_file_path = os.path.join(cfg["splits_dir"], 'splits.csv')
     csv_file = pd.read_csv(csv_file_path)
@@ -573,8 +575,8 @@ def main():
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
     
-        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms)
-        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],transform=val_transforms)
+        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms, masks=True, masks_df=mask_paths_df)
+        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],transform=val_transforms,masks=True, masks_df=mask_paths_df)
 
         if cfg['video_aggregator'] == 'majority_vote':
             train_set_frames = FrameDataset(cfg["frames_root"],train_set_ids,labels_df, transform=train_transforms)
@@ -599,9 +601,10 @@ def main():
 
         print('Train and Val set sizes', len(train_set), len(val_set))
         train_loader, val_loader = getDataLoaders(train_set, val_set, cfg)
+        state_dict_path= os.path.join(cfg['pretrained_model_folder'], f'fold_{fold}', 'best.pt')
         
         # model
-        model = YNetVideoModelNew(encoder_name=cfg['encoder'],video_aggregator=cfg['transformer'],embedding_dim=cfg['embedding_dim'], num_classes = cfg['num_classes'], use_masks=True)
+        model = YNetVideoModelNew(encoder_name=cfg['encoder'],video_aggregator=cfg['video_aggregator'],embedding_dim=cfg['embedding_dim'], num_classes = cfg['num_classes'], state_dict_path = state_dict_path, use_masks=(cfg['seg_loss_weight'] >0))
         model.to(device)
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
@@ -628,17 +631,15 @@ def main():
         class_weights_tensor = torch.tensor(full_weights, dtype=torch.float32, device=device)
         print(f"Computed class weights: {class_weights}")
 
-        if cfg['equal_batches']:
-            criterion = nn.CrossEntropyLoss(label_smoothing = cfg['label_smoothing'])
-        else:
-            criterion = nn.CrossEntropyLoss(weight=class_weights_tensor, label_smoothing = cfg['label_smoothing'])
+
+        criterion = nn.CrossEntropyLoss(weight=class_weights_tensor, label_smoothing = cfg['label_smoothing'])
 
         val_criterion = nn.CrossEntropyLoss()
-
+        print(model)
         #  optimzer and scheduler
-        bb_params = list(model.image_encoder.parameters())
+        bb_params = list(model.encoder.parameters())
         rest_params = [p for n, p in model.named_parameters()
-                       if not n.startswith("image_encoder")]
+                       if not n.startswith("encoder")]
         
         backbone_lr_init = 0.0
         optimizer = optim.AdamW(
