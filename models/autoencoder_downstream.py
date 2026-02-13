@@ -90,7 +90,7 @@ class DAE_Downstream(nn.Module):
                 for p in module.parameters():
                     p.requires_grad = False
 
-    def forward(self, videos, attn_mask, get_latent = False):
+    def forward(self, videos, attn_mask, get_embed_latent = False):
         """
         videos: (B, T, C, H, W)
         attn_mask: (B, T) bool, True == valid
@@ -100,11 +100,12 @@ class DAE_Downstream(nn.Module):
         x = videos.view(B * T, C, H, W)                   # (B*T, C, H, W)
 
         # run encoder once
+        if get_embed_latent:
+            return self.encoder(x, get_embed_latent=True)
         feats = self.encoder(x) #(B*T, num_patches+1, 768)
         if len(feats) == 2:
             feats = feats[0]
         # Apply mean pooling and concat with cls token
-
         if self.patch_agg == 'cls':
             cls_token = feats[:, 0]  # (B*T, 768)
             frame_emb = cls_token  
@@ -113,7 +114,7 @@ class DAE_Downstream(nn.Module):
             scores = self.patch_attn(patch_tokens)   # (B*T, 196, 1)
             weights = torch.softmax(scores, dim=1)   # normalize over patches
             frame_emb = (weights * patch_tokens).sum(dim=1)  # (B*T, c_enc)
-     
+        
         # # ---- add for Grad-CAM ----
         # self._cam_feats = encoder_final
         # self._cam_grads = None

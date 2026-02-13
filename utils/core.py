@@ -10,10 +10,13 @@ import json
 
 def set_seed(seed: int):
     random.seed(seed)
+    np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
     torch.backends.cudnn.benchmark = True
     torch.backends.cudnn.deterministic = False
+    
+    torch.use_deterministic_algorithms(True, warn_only=True)
 
 def plot_and_save_confusion_matrix(cm_norm, save_path, class_names=None, title="Normalized Confusion Matrix"):
     num_classes = len(class_names)

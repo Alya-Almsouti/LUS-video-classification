@@ -93,7 +93,9 @@ class FrameMaskDataset(Dataset):
     def __getitem__(self, idx):
         _, mask_path, label = self.patient_vid_ids_with_mask_paths[idx]
         mask_num = int(os.path.basename(mask_path).split(".")[0])
-        frame_path = os.path.join(os.path.dirname(os.path.dirname(mask_path)), f'frame_{mask_num-1}.jpg')
+        # frame_path = os.path.join(os.path.dirname(os.path.dirname(mask_path)), f'frame_{mask_num-1}.jpg')
+
+        frame_path = os.path.join('/home/alya.almsouti/.cache/kagglehub/datasets/easonlll/hmdb51/versions/1','/'.join(os.path.dirname(os.path.dirname(mask_path)).split("/")[4:]), f'{mask_num-1}.jpg')
 
         img = Image.open(frame_path).convert('RGB')
         mask = Image.open(mask_path).convert("L")

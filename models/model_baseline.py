@@ -37,7 +37,7 @@ class SinusoidalPositionalEncoding(nn.Module):
 
 
 class Baseline(nn.Module):
-    def __init__(self, backbone='hico', video_aggregator = 'transformer', num_classes = 4, embedding_dim=512, hierarchical=False):
+    def __init__(self, backbone='hico', video_aggregator = 'transformer', num_classes = 4, embedding_dim=512, hierarchical=None):
         super(Baseline, self).__init__()
 
         self.embedding_dim = embedding_dim

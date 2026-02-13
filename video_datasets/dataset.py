@@ -15,21 +15,28 @@ from timm.data.transforms import str_to_pil_interp
 from torch.utils.data import DataLoader
 import cv2
 
+# hmbd4
+label_map = {4:0, 9:1, 20:2, 32:3}
+
+# uvf
+# label_map = {0:0, 1:1, 2:2, 5:3}
+
 class GroupedVideoDataset(Dataset):
     def __init__(self,root_dir, patients_list, labels_df, max_len, num_classes,transform=None, get_frames_chosen = False, masks = False, masks_df=None):
         self.patient_vid_ids_with_labels = []
 
         for row in labels_df.itertuples(index=False):
             patient_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
+            # patient_id = row.setup
             if patient_id in patients_list:
-                id, label = row.Patient_Zone_ID, row.label
-                if num_classes == 3:
-                    #  to make them from 0 to 2 instead of 1 to 3
-                    label -= 1
-                self.patient_vid_ids_with_labels.append((id, label))
+                id, label, frames_path = row.Patient_Zone_ID, row.label, row.frames_path
+                # id, label, frames_path = row.setup, row.label, row.frames_path
+                print("CHANGE THIS LINEEE!!!")
+                label = label_map[label]
+                self.patient_vid_ids_with_labels.append((id, label, frames_path))
 
         self.root_dir=root_dir
-        self.labels = [x for _, x in self.patient_vid_ids_with_labels]
+        self.labels = [x for _, x, _ in self.patient_vid_ids_with_labels]
         self.max_len = max_len
         self.transform = transform
         self.data_set_name = os.path.basename(root_dir)
@@ -43,9 +50,11 @@ class GroupedVideoDataset(Dataset):
 
     def __getitem__(self, idx):
 
-        patient_zone_id, label = self.patient_vid_ids_with_labels[idx]
-        patient_zone_id_splits =patient_zone_id.split("_")
-        frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
+        patient_zone_id, label, frames_path = self.patient_vid_ids_with_labels[idx]
+        # patient_zone_id_splits =patient_zone_id.split("_")
+        # frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
+        # frames_folder = os.path.join(self.root_dir, frames_path.split('.')[0])
+        frames_folder = frames_path
         
         if self.masks:
             valid_masks_number = self.masks_df[self.masks_df['patient_zone_id'] == patient_zone_id]['mask_number'].tolist()
