@@ -61,8 +61,8 @@ CFG: Dict[str, Any] = {
     "encoder":"resnet18",
     "video_aggregator": "transformer",
 
-    "resume" : f"{save_dir}/multitask_segmentation_3_resnet18_transformer",
-    "resume_run_id":"8nh4ngdr",
+    # "resume" : f"{save_dir}/multitask_segmentation_3_resnet18_transformer",
+    # "resume_run_id":"8nh4ngdr",
 
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -72,7 +72,7 @@ CFG: Dict[str, Any] = {
     "num_classes":4,
     "max_len" : 150,
     "batch_size": 2,
-    "seg_loss_weight": 3,
+    "seg_loss_weight": 0,
     # training
     "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
@@ -92,6 +92,8 @@ CFG: Dict[str, Any] = {
 
     "embedding_dim": 512,
     "save_dir": save_dir,
+
+    "pretrained_model_folder": "/data/alyaalmsouti/checkpoints/unet_new_20260211_091530"
 }
 
 
@@ -599,9 +601,10 @@ def main():
 
         print('Train and Val set sizes', len(train_set), len(val_set))
         train_loader, val_loader = getDataLoaders(train_set, val_set, cfg)
+        state_dict_path= os.path.join(cfg['pretrained_model_folder'], f'fold_{fold}', 'best.pt')
         
         # model
-        model = YNetVideoModelNew(encoder_name=cfg['encoder'],video_aggregator=cfg['video_aggregator'],embedding_dim=cfg['embedding_dim'], num_classes = cfg['num_classes'], use_masks=True)
+        model = YNetVideoModelNew(encoder_name=cfg['encoder'],video_aggregator=cfg['video_aggregator'],embedding_dim=cfg['embedding_dim'], num_classes = cfg['num_classes'], state_dict_path = state_dict_path, use_masks=(cfg['seg_loss_weight'] >0))
         model.to(device)
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
@@ -634,9 +637,9 @@ def main():
         val_criterion = nn.CrossEntropyLoss()
         print(model)
         #  optimzer and scheduler
-        bb_params = list(model.seg_model.encoder.parameters())
+        bb_params = list(model.encoder.parameters())
         rest_params = [p for n, p in model.named_parameters()
-                       if not n.startswith("seg_model.encoder")]
+                       if not n.startswith("encoder")]
         
         backbone_lr_init = 0.0
         optimizer = optim.AdamW(

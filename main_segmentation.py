@@ -18,10 +18,12 @@ from timm.data.transforms import str_to_pil_interp
 import json
 # --- your modules ---
 from utils import *
-from video_datasets.mask_dataset import GroupedVideoDataset
+from video_datasets.mask_dataset import FrameMaskDataset
 import torch.nn.functional as F
 import segmentation_models_pytorch as smp
 from sklearn.model_selection import GroupKFold
+from utils.train import configure_mask_df
+from utils.core import *
 # =========================
 # Config
 # =========================
@@ -29,17 +31,23 @@ torch.autograd.set_detect_anomaly(True)
 
 from dotenv import load_dotenv
 load_dotenv()
-HPC = os.getenv("HPC")
+MACHINE = os.getenv("MACHINE")
+# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+base_checkpoints_path = '/data/alyaalmsouti/'
+save_dir="/data/alyaalmsouti/checkpoints"
+dataset_root_dir="/data/alyaalmsouti/lungus_dataset/"
 
-state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
-save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
-dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
-
-if HPC == "True":
-    state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
+if MACHINE == "HPC":
+    # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
-    dataset_root_dir="/l/users/alya.almsouti/Ultrasound/"
-    print('inside')
+    dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
+    base_checkpoints_path = '/l/users/alya.almsouti/'
+
+elif MACHINE == "machine108":
+    # state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+    save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
+    dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
+    base_checkpoints_path =''
 
 CFG: Dict[str, Any] = {
     "use_wandb": True,
@@ -50,11 +58,11 @@ CFG: Dict[str, Any] = {
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
-    "mask_paths_csv":f'/home/alyaalmsouti/lungus_dataset/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
-    'splits_dir': f'{dataset_root_dir}/removed_healthy_for_unhealthy/5_fold/4_Classes/splits.csv',
+    "mask_paths_csv_path":f'{dataset_root_dir}/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
+    'splits_dir': f'{dataset_root_dir}/removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
-    # "n_splits" : 5,
-    "img_size": 256,
+    "n_splits" : 5,
+    "img_size": 224,
     # training
     "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
@@ -72,7 +80,7 @@ CFG: Dict[str, Any] = {
     "nesterov": True,   
     "label_smoothing":0.1,
     "embedding_dim": 256,
-    "state_dict_path": state_dict_path_dir,
+    # "state_dict_path": state_dict_path_dir,
     "save_dir": save_dir,
 }
 
@@ -189,8 +197,8 @@ best_val_metrics, corresponding_train_metrics = {}, {}
 def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name, cfg, device,resume_path, fold):
 
     
-    train_set = GroupedVideoDataset(train_set_ids,mask_paths_df, transform=train_transforms)
-    val_set = GroupedVideoDataset(val_set_ids,mask_paths_df, transform=val_transforms)
+    train_set = FrameMaskDataset(train_set_ids,mask_paths_df, transform=train_transforms)
+    val_set = FrameMaskDataset(val_set_ids,mask_paths_df, transform=val_transforms)
     print("In FOLD ", fold)
     print('Train and Val set sizes', len(train_set), len(val_set))
 
@@ -304,8 +312,8 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
         else:
             epochs_no_improve += 1
         epoch_pass = None
-        if HPC == 'True' and epoch in [1, 5, 10, 30]:
-            epoch_pass = epoch
+        # if HPC == 'True' and epoch in [1, 5, 10, 30]:
+        #     epoch_pass = epoch
 
         fold_dir = os.path.join(cfg["save_dir"], exp_name, f"fold_{fold}")
         Path(fold_dir).mkdir(parents=True, exist_ok=True)
@@ -341,7 +349,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"unet_{timestamp}"
+    run_name = f"unet_new_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split('/')[-1]
@@ -375,19 +383,8 @@ def main():
     )
 
     # get 5 cross fold information
-    mask_paths_df = pd.read_csv(cfg["mask_paths_csv"])
-    if cfg['videos_used'] == 'only_annotated':
-        mask_paths_df = mask_paths_df[mask_paths_df['annotator']  != -1]
-    mask_paths_df = mask_paths_df[mask_paths_df['valid']]
-    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
-        "/data/nvme1/alyaalmsouti/Lung_Database_Point",
-        cfg['frames_root'],
-        regex=False
-    )
-    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
-        r"/z(\d+)/", r"/Z\1/", regex=True
-    )
-    mask_paths_df["patient"] = mask_paths_df["patient_zone_id"].astype(str).str.split("_").str[0]
+    mask_paths_df = configure_mask_df(cfg)
+    mask_paths_df["patient"] = mask_paths_df["patient_zone_id"].astype(str).str.split("_").str[:-1].str.join("_")
     patients = mask_paths_df["patient"].unique()
 
     # Saving config
@@ -411,8 +408,6 @@ def main():
         print(len(val_set_ids), len(train_set_ids))
         train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name,cfg, device,resume_path, fold)
 
-
-    
 
 
 if __name__ == "__main__":

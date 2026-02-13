@@ -5,7 +5,7 @@ import segmentation_models_pytorch as smp
 from models.model_baseline import SinusoidalPositionalEncoding
 
 def load_encoder_from_unet_ckpt(encoder, ckpt_path):
-    ckpt = torch.load(ckpt_path, map_location="cpu")
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     state_dict = ckpt["model_state"]
 
     encoder_state = {
