@@ -15,26 +15,26 @@ class DAE_Downstream(nn.Module):
         
         self.video_aggregator = video_aggregator
 
-        # self.encoder = VisionTransformerAutoencoder(
-        #     img_size=img_size,
-        #     patch_size=encoder_model_cfg["encoder"]["patch_size"],
-        #     embed_dim=encoder_model_cfg["encoder"]["embed_dim"],
-        #     depth=encoder_model_cfg["encoder"]["depth"],
-        #     num_heads=encoder_model_cfg["encoder"]["num_heads"],
-        #     mlp_ratio=encoder_model_cfg["encoder"]["mlp_ratio"],
-        #     decoder_embed_dim=encoder_model_cfg["decoder"]["embed_dim"],
-        #     decoder_depth=encoder_model_cfg["decoder"]["depth"],
-        #     decoder_num_heads=encoder_model_cfg["decoder"]["num_heads"],
-        #     with_decoder=False,
-        #     state_dict_path=state_dict_path
-        # )
-        # c_enc = encoder_model_cfg['encoder']['embed_dim']
+        self.encoder = VisionTransformerAutoencoder(
+            img_size=img_size,
+            patch_size=encoder_model_cfg["encoder"]["patch_size"],
+            embed_dim=encoder_model_cfg["encoder"]["embed_dim"],
+            depth=encoder_model_cfg["encoder"]["depth"],
+            num_heads=encoder_model_cfg["encoder"]["num_heads"],
+            mlp_ratio=encoder_model_cfg["encoder"]["mlp_ratio"],
+            decoder_embed_dim=encoder_model_cfg["decoder"]["embed_dim"],
+            decoder_depth=encoder_model_cfg["decoder"]["depth"],
+            decoder_num_heads=encoder_model_cfg["decoder"]["num_heads"],
+            with_decoder=False,
+            state_dict_path=state_dict_path
+        )
+        c_enc = encoder_model_cfg['encoder']['embed_dim']
 
 
-        print("CHANGED THE TENCODER JUST TO TEST")
-        self.encoder = timm.create_model("vit_small_patch16_224", pretrained=True, num_classes=0)
-        c_enc = 384
-        
+        # print("CHANGED THE TENCODER JUST TO TEST")
+        # self.encoder = timm.create_model("vit_small_patch16_224", pretrained=True, num_classes=0)
+        # c_enc = 384
+
         for p in self.encoder.parameters():
             p.requires_grad = False
             
@@ -74,9 +74,9 @@ class DAE_Downstream(nn.Module):
         for p in self.encoder.parameters():
             p.requires_grad = True
         
-        if freeze_backbone < 0:
+        if self.freeze_backbone < 0:
             for name, module in self.encoder.blocks.named_children():
-                if int(name) <= (12 + freeze_backbone):
+                if int(name) <= (12 + self.freeze_backbone):
                     print('name', name)
                     for p in module.parameters():
                         p.requires_grad = False
@@ -95,17 +95,17 @@ class DAE_Downstream(nn.Module):
             return self.encoder(x, get_embed_latent=True)
         feats = self.encoder(x) #(B*T, num_patches+1, 768)
         frame_emb = feats
-        # if len(feats) == 2:
-        #     feats = feats[0]
+        if len(feats) == 2:
+            feats = feats[0]
         # Apply mean pooling and concat with cls token
-        # if self.patch_agg == 'cls':
-        #     cls_token = feats[:, 0]  # (B*T, 768)
-        #     frame_emb = cls_token  
-        # elif self.patch_agg == 'weighted_pooling':
-        #     patch_tokens = feats[:, 1:, :]           # (B*T, 196, c_enc)
-        #     scores = self.patch_attn(patch_tokens)   # (B*T, 196, 1)
-        #     weights = torch.softmax(scores, dim=1)   # normalize over patches
-        #     frame_emb = (weights * patch_tokens).sum(dim=1)  # (B*T, c_enc)
+        if self.patch_agg == 'cls':
+            cls_token = feats[:, 0]  # (B*T, 768)
+            frame_emb = cls_token  
+        elif self.patch_agg == 'weighted_pooling':
+            patch_tokens = feats[:, 1:, :]           # (B*T, 196, c_enc)
+            scores = self.patch_attn(patch_tokens)   # (B*T, 196, 1)
+            weights = torch.softmax(scores, dim=1)   # normalize over patches
+            frame_emb = (weights * patch_tokens).sum(dim=1)  # (B*T, c_enc)
         
         # # ---- add for Grad-CAM ----
         # self._cam_feats = encoder_final
