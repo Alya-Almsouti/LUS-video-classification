@@ -247,10 +247,10 @@ def build_optimizer(model, cfg):
     bb_params = list(model.encoder.parameters())
     rest_params = [p for n, p in model.named_parameters() if not n.startswith("encoder")]
 
-    if cfg['backbone_learning_rate'] >= 1.0:
-        backbone_lr = 0
-    else:
-        backbone_lr = cfg["backbone_learning_rate"]
+    # if cfg['backbone_learning_rate'] >= 1.0:
+    # else:
+    #     backbone_lr = cfg["backbone_learning_rate"]
+    backbone_lr = 0
 
     param_groups = [
         {"params": bb_params, "lr": backbone_lr, "weight_decay": cfg["weight_decay"]},

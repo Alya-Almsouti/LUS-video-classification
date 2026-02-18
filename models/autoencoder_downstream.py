@@ -6,7 +6,7 @@ from models.vit_autoencoder import VisionTransformerAutoencoder
 from models.model_baseline import SinusoidalPositionalEncoding
 from torchinfo import summary
 
-
+import timm
 class DAE_Downstream(nn.Module):
     def __init__(self,encoder_model_cfg, embedding_dim=512, num_classes=4,img_size=224,
                 freeze_backbone=0,state_dict_path=None, video_aggregator='transformer', patch_agg = 'cls'):
@@ -15,49 +15,41 @@ class DAE_Downstream(nn.Module):
         
         self.video_aggregator = video_aggregator
 
-        self.encoder = VisionTransformerAutoencoder(
-            img_size=img_size,
-            patch_size=encoder_model_cfg["encoder"]["patch_size"],
-            embed_dim=encoder_model_cfg["encoder"]["embed_dim"],
-            depth=encoder_model_cfg["encoder"]["depth"],
-            num_heads=encoder_model_cfg["encoder"]["num_heads"],
-            mlp_ratio=encoder_model_cfg["encoder"]["mlp_ratio"],
-            decoder_embed_dim=encoder_model_cfg["decoder"]["embed_dim"],
-            decoder_depth=encoder_model_cfg["decoder"]["depth"],
-            decoder_num_heads=encoder_model_cfg["decoder"]["num_heads"],
-            with_decoder=False,
-            state_dict_path=state_dict_path
-        )
+        # self.encoder = VisionTransformerAutoencoder(
+        #     img_size=img_size,
+        #     patch_size=encoder_model_cfg["encoder"]["patch_size"],
+        #     embed_dim=encoder_model_cfg["encoder"]["embed_dim"],
+        #     depth=encoder_model_cfg["encoder"]["depth"],
+        #     num_heads=encoder_model_cfg["encoder"]["num_heads"],
+        #     mlp_ratio=encoder_model_cfg["encoder"]["mlp_ratio"],
+        #     decoder_embed_dim=encoder_model_cfg["decoder"]["embed_dim"],
+        #     decoder_depth=encoder_model_cfg["decoder"]["depth"],
+        #     decoder_num_heads=encoder_model_cfg["decoder"]["num_heads"],
+        #     with_decoder=False,
+        #     state_dict_path=state_dict_path
+        # )
+        # c_enc = encoder_model_cfg['encoder']['embed_dim']
 
-        c_enc = encoder_model_cfg['encoder']['embed_dim']
+
+        print("CHANGED THE TENCODER JUST TO TEST")
+        self.encoder = timm.create_model("vit_small_patch16_224", pretrained=True, num_classes=0)
+        c_enc = 384
+        
+        for p in self.encoder.parameters():
+            p.requires_grad = False
+            
         if self.patch_agg == 'weighted_pooling':
             self.patch_attn = nn.Linear(c_enc, 1)
+
         self.freeze_backbone = freeze_backbone
-        if freeze_backbone > 0:  #freeze all when 1 or 2
-            for p in self.encoder.parameters():
-                    p.requires_grad = False
+        # if freeze_backbone > 0:  #freeze all when 1 or 2
+        #     for p in self.encoder.parameters():
+        #             p.requires_grad = False
         
-        if freeze_backbone == 0:
-            for name, module in self.encoder.blocks.named_children():
-                if int(name) < 7:
-                    for p in module.parameters():
-                        p.requires_grad = False
-        
-        if freeze_backbone < 0:
-            for name, module in self.encoder.blocks.named_children():
-                if int(name) <= (12 + freeze_backbone):
-                    print('name', name)
-                    for p in module.parameters():
-                        p.requires_grad = False
-
-        # change from mean pooling to only taking the cls token
-        if freeze_backbone == 2:
-            self.linear_probe_layer = nn.Linear(c_enc, c_enc)
-
+    
         # video aggregation  + classifier
         if self.video_aggregator == "transformer":
             self.frame_proj = nn.Linear(c_enc, embedding_dim)
-
             num_layers, nhead, dim_feedforward, dropout = 2, 4, 1024, 0.3
 
             self.posenc = SinusoidalPositionalEncoding(embedding_dim)
@@ -72,23 +64,22 @@ class DAE_Downstream(nn.Module):
             self.norm = nn.LayerNorm(embedding_dim*2)
             self.classifier = nn.Linear(embedding_dim*2, num_classes)
         else:
-            # attention pooling uses encoder channel dim (no projection)
-            # if no projection remove the next and uncomment the one after
+            # attention pooling uses encoder channel dim
             self.frame_proj = nn.Linear(c_enc, embedding_dim)
-            # feat_dim= c_enc
             self.attention = nn.Linear(embedding_dim, 1)
             self.classifier = nn.Linear(embedding_dim, num_classes)
 
-        
     def enable_full_finetuning(self):
         """Unfreeze encoder"""
         for p in self.encoder.parameters():
             p.requires_grad = True
-            
-        for name, module in self.encoder.blocks.named_children():
-            if int(name) < 7:
-                for p in module.parameters():
-                    p.requires_grad = False
+        
+        if freeze_backbone < 0:
+            for name, module in self.encoder.blocks.named_children():
+                if int(name) <= (12 + freeze_backbone):
+                    print('name', name)
+                    for p in module.parameters():
+                        p.requires_grad = False
 
     def forward(self, videos, attn_mask, get_embed_latent = False):
         """
@@ -103,17 +94,18 @@ class DAE_Downstream(nn.Module):
         if get_embed_latent:
             return self.encoder(x, get_embed_latent=True)
         feats = self.encoder(x) #(B*T, num_patches+1, 768)
-        if len(feats) == 2:
-            feats = feats[0]
+        frame_emb = feats
+        # if len(feats) == 2:
+        #     feats = feats[0]
         # Apply mean pooling and concat with cls token
-        if self.patch_agg == 'cls':
-            cls_token = feats[:, 0]  # (B*T, 768)
-            frame_emb = cls_token  
-        elif self.patch_agg == 'weighted_pooling':
-            patch_tokens = feats[:, 1:, :]           # (B*T, 196, c_enc)
-            scores = self.patch_attn(patch_tokens)   # (B*T, 196, 1)
-            weights = torch.softmax(scores, dim=1)   # normalize over patches
-            frame_emb = (weights * patch_tokens).sum(dim=1)  # (B*T, c_enc)
+        # if self.patch_agg == 'cls':
+        #     cls_token = feats[:, 0]  # (B*T, 768)
+        #     frame_emb = cls_token  
+        # elif self.patch_agg == 'weighted_pooling':
+        #     patch_tokens = feats[:, 1:, :]           # (B*T, 196, c_enc)
+        #     scores = self.patch_attn(patch_tokens)   # (B*T, 196, 1)
+        #     weights = torch.softmax(scores, dim=1)   # normalize over patches
+        #     frame_emb = (weights * patch_tokens).sum(dim=1)  # (B*T, c_enc)
         
         # # ---- add for Grad-CAM ----
         # self._cam_feats = encoder_final
@@ -144,8 +136,8 @@ class DAE_Downstream(nn.Module):
             vid_emb = torch.cat([z[:, 0], z[:, 1:].mean(dim=1)], dim=-1)
             vid_emb = self.norm(vid_emb)
             logits = self.classifier(vid_emb)
-            if get_latent:
-                return {'vid_cls': z[:, 1:].mean(dim=1), 'images_cls_tokens': frame_emb_save, 'logit': logits}
+            # if get_latent:
+            #     return {'vid_cls': z[:, 1:].mean(dim=1), 'images_cls_tokens': frame_emb_save, 'logit': logits}
 
         else:
             frame_emb = frame_emb.view(B, T, -1)  # (B, T, C_enc)

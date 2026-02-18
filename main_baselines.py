@@ -66,14 +66,14 @@ CFG: Dict[str, Any] = {
     # "resume" : f"{save_dir}/binary_baselines_usfm_transformer",
     # "resume_run_id":"36gmxcux",
     # data
-    "splits_dir":f'/l/users/alya.almsouti/RGBVideos',
+    "splits_dir":f'/home/alya.almsouti/.cache/kagglehub/',
     # "splits_dir":f'{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy/5_fold/4_Classes',
     # "splits_dir":f'{dataset_root_dir}consolidations_vs_not',
-    "frames_root":f'/l/users/alya.almsouti/RGBVideos/all_rgb_frames',
+    "frames_root":f'',
 
     "n_splits" : 5,
-    "img_size": 224,
     "num_classes":4,
+    "img_size":224, 
 
     "equal_batches":False,
     "target_per_epoch":200,
@@ -508,7 +508,7 @@ def main():
     )
     # get 5 cross fold information
     labels_csv_path = os.path.join(cfg["splits_dir"], 'data_patient_zone_with_labels.csv')
-    csv_file_path = os.path.join(cfg["splits_dir"], 'splits.csv')
+    csv_file_path = os.path.join(cfg["splits_dir"], 'splits_42.csv')
     csv_file = pd.read_csv(csv_file_path)
     labels_df = pd.read_csv(labels_csv_path)
 
