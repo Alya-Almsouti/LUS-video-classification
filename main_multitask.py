@@ -58,7 +58,7 @@ CFG: Dict[str, Any] = {
     
     # "with_decoder_branch": False,
     "seg_loss_weight": 0,
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls_hmbd420260212_165026",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls_hmbd420260218_123416",
 
     # "splits_dir": f"{dataset_root_dir}blines_vs_consolidations/5_fold/4_Classes",
     "splits_dir": f"/home/alya.almsouti/.cache/kagglehub",
