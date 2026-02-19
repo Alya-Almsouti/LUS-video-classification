@@ -9,6 +9,26 @@ from tqdm import tqdm
 from video_datasets.dataset import GroupedVideoDataset, collate_videos
 from models.model_baseline import Baseline  # adjust if needed
 
+from dotenv import load_dotenv
+load_dotenv()
+MACHINE = os.getenv("MACHINE")
+# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+base_checkpoints_path = '/data/alyaalmsouti/'
+save_dir="/data/alyaalmsouti/checkpoints"
+dataset_root_dir="/data/alyaalmsouti/lungus_dataset/"
+
+if MACHINE == "HPC":
+    # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
+    save_dir="/l/users/alya.almsouti/checkpoints"
+    dataset_root_dir="/l/users/alya.almsouti/"
+    base_checkpoints_path = '/l/users/alya.almsouti/'
+
+elif MACHINE == "machine108":
+    # state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
+    save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
+    dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
+    base_checkpoints_path =''
+
 # ---------- mapping helpers ----------
 # 3-model hierarchy: (H,B,C) -> 4-class
 def hierarchical_to_4class(h, b, c):
@@ -108,7 +128,7 @@ def evaluate_fold(cfg, fold, exp_h=None, exp_b=None, exp_c=None, set_used="val")
     f1m = f1_score(y_true, y_pred, average="macro", zero_division=0)
     return f1m, len(y_true)
 
-def crossfold_f1_macro(cfg, exp_h=None, exp_b=None, exp_c=None, set_used="val"):
+def crossfold_f1_macro(cfg, exp_h=None, exp_b=None, exp_c=None, set_used="val", out_dir=''):
     n_splits = int(cfg.get("n_splits", 5))
     fold_scores = []
 
@@ -132,27 +152,41 @@ def crossfold_f1_macro(cfg, exp_h=None, exp_b=None, exp_c=None, set_used="val"):
         print(f"Fold {fold}: F1-macro={f1m:.4f} (n={n})")
 
     scores = np.array(fold_scores, dtype=float)
+    with open(os.path.join(out_dir, f"crossfold_f1_macro_{set_used}.json"), "w") as f:
+        json.dump({
+            "scores": scores.tolist(),
+            "mean": scores.mean().item(),
+            "std": scores.std(ddof=0).item(),
+            "n_folds": len(scores),
+        }, f, indent=4)
     print(f"\n=== Cross-fold F1-macro ({set_used}) ===")
     print(f"mean={scores.mean():.4f}  std={scores.std(ddof=0):.4f}  n_folds={len(scores)}")
+
     return scores
 
 # ----------- example main -----------
 if __name__ == "__main__":
     # --- 3-model mode ---
-    # exp_h = "/l/users/alya.almsouti/checkpoints/binary_healthy_vs_not"
-    # exp_b = "/l/users/alya.almsouti/checkpoints/to/binary_blines_vs_not"
-    # exp_c = "/l/users/alya.almsouti/checkpoints/to/binary_consolidations_vs_not"
+    exp_h = "/home/alyaalmsouti/VideoWise/checkpoints/binary_healthy_vs_not_2_vit_small_transformer"
+    exp_b = "/home/alyaalmsouti/VideoWise/checkpoints/binary_blines_vs_not_2_vit_small_transformer"
+    exp_c = "/home/alyaalmsouti/VideoWise/checkpoints/binary_consolidations_vs_not_2_vit_small_transformer"
 
-    # --- 2-model mode (healthy vs blines) + (healthy vs consolidations) ---
-    exp_h = None
-    exp_b = "/l/users/alya.almsouti/checkpoints/binary_baselines_vit_small_weighted_pooling"
-    exp_c = "/l/users/alya.almsouti/checkpoints/baselines_binary_cons_vit_small_weighted_pooling"
+    # # --- 2-model mode (healthy vs blines) + (healthy vs consolidations) ---
+    # exp_h = None
+    # exp_b = "/l/users/alya.almsouti/checkpoints/binary_baselines_vit_small_weighted_pooling"
+    # exp_c = "/l/users/alya.almsouti/checkpoints/baselines_binary_cons_vit_small_weighted_pooling"
 
     with open(os.path.join(exp_b, "config.json"), "r") as f:
         cfg = json.load(f)
 
     cfg["device"] = "cuda" if torch.cuda.is_available() else "cpu"
-    cfg["splits_dir"] = "/l/users/alya.almsouti/lungus_dataset/removed_healthy_from_unhealthy_new/5_fold/4_Classes"
-    cfg["frames_root"] = "/l/users/alya.almsouti/lungus_dataset/Lung_Database_Frames"
+    
+    cfg["splits_dir"] = f"{dataset_root_dir}/removed_healthy_from_unhealthy_new/5_fold/4_Classes"
+    cfg["frames_root"] = f"{dataset_root_dir}/Lung_Database_Frames"
 
-    crossfold_f1_macro(cfg, exp_h=exp_h, exp_b=exp_b, exp_c=exp_c)
+    if exp_h is not None:
+        out_dir = f"hierarchical_results/3_models"
+    else:
+        out_dir = f"hierarchical_results/2_models"
+    os.makedirs(out_dir, exist_ok=True)
+    crossfold_f1_macro(cfg, exp_h=exp_h, exp_b=exp_b, exp_c=exp_c, out_dir=out_dir)
