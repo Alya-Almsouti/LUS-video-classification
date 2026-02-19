@@ -35,19 +35,16 @@ import argparse
 
 load_dotenv()
 MACHINE = os.getenv("MACHINE")
-# state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
 base_checkpoints_path = '/data/alyaalmsouti/'
 save_dir="/data/alyaalmsouti/checkpoints"
 dataset_root_dir="/data/alyaalmsouti/lungus_dataset/"
 
 if MACHINE == "HPC":
-    # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
     dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
     base_checkpoints_path = '/l/users/alya.almsouti/'
 
 elif MACHINE == "machine108":
-    # state_dict_path_dir = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
     save_dir="/home/alyaalmsouti/VideoWise/checkpoints"
     dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
     base_checkpoints_path =''
@@ -60,13 +57,11 @@ CFG: Dict[str, Any] = {
     # "video_aggregator": "transformer",
     
     # "with_decoder_branch": False,
-    # "average_and_concat": True,
     "seg_loss_weight": 0,
-    # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_mask_loss_block_0",
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls_hmbd420260212_165026",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls_hmbd420260218_123416",
 
     # "splits_dir": f"{dataset_root_dir}blines_vs_consolidations/5_fold/4_Classes",
-    "splits_dir": f"{dataset_root_dir}consolidations_vs_not",
+    "splits_dir": f"/home/alya.almsouti/.cache/kagglehub",
     # "splits_dir": f"{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy",
     # "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
     "frames_root": f"",
@@ -89,7 +84,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": -6,
+    "freeze_backbone": -13,
 
     "seed": 42,
     "patience": 20,
@@ -298,7 +293,7 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
             val_metrics, train_metrics, cfg["num_classes"], epoch_pass
         )
 
-        if cfg["freeze_backbone"] == 2 and epoch == cfg["probing_epochs"]:
+        if epoch == cfg["probing_epochs"]:
             model.enable_full_finetuning()
             optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
 
@@ -332,7 +327,7 @@ def main():
 
     cfg = CFG.copy()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"daedownstream_binary_cnot_{cfg['freeze_backbone']}_{timestamp}"
+    run_name = f"daedownstream_hmbd51_otherclasses_linear_prob_{cfg['freeze_backbone']}_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split("/")[-1]
@@ -366,7 +361,7 @@ def main():
 
 
     mask_paths_df = configure_mask_df(cfg)
-    splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits_4.csv"))
+    splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits_42.csv"))
     labels_df = pd.read_csv(os.path.join(cfg["splits_dir"], "data_patient_zone_with_labels.csv"))
 
     # If im resuming block

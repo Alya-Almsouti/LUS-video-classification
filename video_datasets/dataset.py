@@ -16,7 +16,8 @@ from torch.utils.data import DataLoader
 import cv2
 
 # hmbd4
-label_map = {4:0, 9:1, 20:2, 32:3}
+# label_map = {4:0, 9:1, 20:2, 32:3}
+label_map = {9:0, 32:1, 42:2, 43:3}
 
 # uvf
 # label_map = {0:0, 1:1, 2:2, 5:3}
@@ -31,8 +32,8 @@ class GroupedVideoDataset(Dataset):
             if patient_id in patients_list:
                 id, label, frames_path = row.Patient_Zone_ID, row.label, row.frames_path
                 # id, label, frames_path = row.setup, row.label, row.frames_path
-                # print("CHANGE THIS LINEEE!!!")
-                # label = label_map[label]
+                print("CHANGE THIS LINEEE!!!")
+                label = label_map[label]
                 self.patient_vid_ids_with_labels.append((id, label, frames_path))
 
         self.root_dir=root_dir
@@ -51,10 +52,10 @@ class GroupedVideoDataset(Dataset):
     def __getitem__(self, idx):
 
         patient_zone_id, label, frames_path = self.patient_vid_ids_with_labels[idx]
-        patient_zone_id_splits =patient_zone_id.split("_")
-        frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
+        # patient_zone_id_splits =patient_zone_id.split("_")
+        # frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
         # frames_folder = os.path.join(self.root_dir, frames_path.split('.')[0])
-        # frames_folder = frames_path
+        frames_folder = frames_path
         
         if self.masks:
             valid_masks_number = self.masks_df[self.masks_df['patient_zone_id'] == patient_zone_id]['mask_number'].tolist()
