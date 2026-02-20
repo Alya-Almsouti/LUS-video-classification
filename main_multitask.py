@@ -58,7 +58,7 @@ CFG: Dict[str, Any] = {
     
     # "with_decoder_branch": False,
     "seg_loss_weight": 0,
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls_hmbd420260218_123416",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_base_hmbd420260219_093929",
 
     # "splits_dir": f"{dataset_root_dir}blines_vs_consolidations/5_fold/4_Classes",
     "splits_dir": f"/home/alya.almsouti/.cache/kagglehub",
@@ -84,7 +84,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": -13,
+    "freeze_backbone": 1, #(1 keep frozen)
 
     "seed": 42,
     "patience": 20,
@@ -293,7 +293,7 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
             val_metrics, train_metrics, cfg["num_classes"], epoch_pass
         )
 
-        if epoch == cfg["probing_epochs"]:
+        if cfg['freeze_backbone'] != 1 and epoch == cfg["probing_epochs"]:
             model.enable_full_finetuning()
             optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
 

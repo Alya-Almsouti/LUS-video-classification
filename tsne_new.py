@@ -141,11 +141,25 @@ def extract_embeddings_video(model, loader, cfg, device):
         images = batch[0].to(device)
         labels = batch[2].to(device).long()
         attn_masks = batch[3].to(device, non_blocking=True)
+        ids = batch[4]
 
         logits = model(images, attn_masks)
         if isinstance(logits, tuple):
             logits = logits[1]
         preds = logits.argmax(1)
+
+        mask = preds != labels
+        if mask.any():
+            wrong_labels = labels[mask]
+            wrong_preds = preds[mask]
+
+            for i, m in enumerate(mask):
+                if m:
+                    print(
+                        f"ID: {ids[i]} | "
+                        f"True: {labels[i].item()} | "
+                        f"Pred: {preds[i].item()}"
+                    )
 
         feats = buf["x"]
         feats_all.append(feats.cpu().numpy())
@@ -258,7 +272,7 @@ def main():
     p.add_argument("--ckpt", choices=["best", "last"], default="best")
     p.add_argument("--perplexity", type=float, default=40)
     p.add_argument("--max_points", type=int, default=20000)
-    p.add_argument("--tsne_mode", choices=["video", "frame", "both"], default="frame")
+    p.add_argument("--tsne_mode", choices=["video", "frame", "both"], default="video")
     p.add_argument("--model", choices=["baseline", "downstream"], default="downstream")
     args = p.parse_args()
 

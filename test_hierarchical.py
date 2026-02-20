@@ -20,7 +20,7 @@ dataset_root_dir="/data/alyaalmsouti/lungus_dataset/"
 if MACHINE == "HPC":
     # state_dict_path_dir = "/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth"
     save_dir="/l/users/alya.almsouti/checkpoints"
-    dataset_root_dir="/l/users/alya.almsouti/"
+    dataset_root_dir="/l/users/alya.almsouti/lungus_dataset/"
     base_checkpoints_path = '/l/users/alya.almsouti/'
 
 elif MACHINE == "machine108":
@@ -44,9 +44,19 @@ def hierarchical_to_4class(h, b, c):
 
 # 2-model combo: (B,C) where each model is "healthy=0 vs finding=1"
 # (b,c): 00->0, 01->1, 10->2, 11->3
-def bc_to_4class(b, c):
 
-    return (b << 1) | c  # 2*b + c
+
+def bc_to_4class(b, c):
+    if b == 0 and c == 0:
+        return 0
+    elif b == 0 and c == 1:
+        return 2
+    elif b == 1 and c ==0 :
+        return 1
+    else:
+        return 3
+
+    # return (b << 1) | c  # 2*b + c
 
 # ---------- load a binary model for a fold ----------
 def load_binary_model(exp_dir, fold, device):
@@ -167,21 +177,21 @@ def crossfold_f1_macro(cfg, exp_h=None, exp_b=None, exp_c=None, set_used="val", 
 # ----------- example main -----------
 if __name__ == "__main__":
     # --- 3-model mode ---
-    exp_h = "/home/alyaalmsouti/VideoWise/checkpoints/binary_healthy_vs_not_2_vit_small_transformer"
-    exp_b = "/home/alyaalmsouti/VideoWise/checkpoints/binary_blines_vs_not_2_vit_small_transformer"
-    exp_c = "/home/alyaalmsouti/VideoWise/checkpoints/binary_consolidations_vs_not_2_vit_small_transformer"
+    # exp_h = "/home/alyaalmsouti/VideoWise/checkpoints/binary_healthy_vs_not_2_vit_small_transformer"
+    # exp_b = "/home/alyaalmsouti/VideoWise/checkpoints/binary_blines_vs_not_2_vit_small_transformer"
+    # exp_c = "/home/alyaalmsouti/VideoWise/checkpoints/binary_consolidations_vs_not_2_vit_small_transformer"
 
     # # --- 2-model mode (healthy vs blines) + (healthy vs consolidations) ---
-    # exp_h = None
-    # exp_b = "/l/users/alya.almsouti/checkpoints/binary_baselines_vit_small_weighted_pooling"
-    # exp_c = "/l/users/alya.almsouti/checkpoints/baselines_binary_cons_vit_small_weighted_pooling"
+    exp_h = None
+    exp_b = "/l/users/alya.almsouti/checkpoints/binary_baselines_vit_small_weighted_pooling"
+    exp_c = "/l/users/alya.almsouti/checkpoints/baselines_binary_cons_vit_small_weighted_pooling"
 
     with open(os.path.join(exp_b, "config.json"), "r") as f:
         cfg = json.load(f)
 
     cfg["device"] = "cuda" if torch.cuda.is_available() else "cpu"
     
-    cfg["splits_dir"] = f"{dataset_root_dir}/removed_healthy_from_unhealthy_new/5_fold/4_Classes"
+    cfg["splits_dir"] = f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes"
     cfg["frames_root"] = f"{dataset_root_dir}/Lung_Database_Frames"
 
     if exp_h is not None:
