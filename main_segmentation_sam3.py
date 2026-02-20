@@ -18,7 +18,7 @@ from timm.data.transforms import str_to_pil_interp
 import json
 # --- your modules ---
 from utils.core import *
-from video_datasets.mask_dataset import GroupedVideoDataset, collate_fn
+from video_datasets.mask_dataset import FrameMaskDataset, collate_fn
 import segmentation_models_pytorch as smp
 import random
 # for sam3
@@ -59,10 +59,10 @@ CFG: Dict[str, Any] = {
     # "resume_run_id":"9d9kav14",
     # data
     "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
-    'splits_dir': f'{dataset_root_dir}removed_healthy_for_unhealthy/5_fold/4_Classes/splits.csv',
+    'splits_dir': f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     # "n_splits" : 5,
-    "img_size": 256,
+    "img_size": 224,
     # training
     "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 3,
@@ -260,8 +260,8 @@ best_val_metrics, corresponding_train_metrics = {}, {}
 def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, val_transforms, run_name, exp_name, cfg, device,resume_path, fold):
 
     
-    train_set = GroupedVideoDataset(train_set_ids,mask_paths_df, transform=train_transforms,get_points=True)
-    val_set = GroupedVideoDataset(val_set_ids,mask_paths_df, transform=val_transforms, get_points=True)
+    train_set = FrameMaskDataset(train_set_ids,mask_paths_df, transform=train_transforms,get_points=True)
+    val_set = FrameMaskDataset(val_set_ids,mask_paths_df, transform=val_transforms, get_points=True)
     print("In FOLD ", fold)
     print('Train and Val set sizes', len(train_set), len(val_set))
 
@@ -415,7 +415,7 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"unet_{timestamp}"
+    run_name = f"unet_sam3_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split('/')[-1]

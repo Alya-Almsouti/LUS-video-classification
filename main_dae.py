@@ -70,12 +70,12 @@ CFG: Dict[str, Any] = {
     # "resume_run_id":"9d9kav14",
     # data
     "videos_used":"all_masks", # everything, all_masks :only frames with masks, all_annotated_masks: only frames with annotated masks
-    "mask_paths_csv":f'/home/alya.almsouti/.cache/kagglehub/mask_folder_paths_2.csv',
-    # "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
-    'splits_dir': f'/home/alya.almsouti/.cache/kagglehub/splits.csv',
-    # 'splits_dir': f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv',
-    "frames_root":f'',
-    # "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
+    # "mask_paths_csv":f'/home/alya.almsouti/.cache/kagglehub/mask_folder_paths.csv',
+    "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
+    # 'splits_dir': f'/home/alya.almsouti/.cache/kagglehub/splits.csv',
+    'splits_dir': f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv',
+    # "frames_root":f'',
+    "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "img_size": 224,
     "num_workers":2,
     "batch_size": 128,
@@ -101,8 +101,8 @@ CFG: Dict[str, Any] = {
     'use_masks_loss': None,
     # "use_masks_loss": {
     #     "weight": 1.0,
-    #     "heads": (2,3,4,5),
-    #     "block_index": 11,
+    #     "heads": (0,1,2,3,4,5),
+    #     "block_index": 7,
     #     "smoothing_eps": 0.1,
     #     "soft_loss":True
     # },
@@ -837,13 +837,10 @@ def fold_worker(gpu_id: int, fold_queue: mp.Queue, cfg: Dict[str, Any], run_name
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"dae_{timestamp}"
+    run_name = f"dae_lungus_base{timestamp}"
 
-    print("REMEBER TO CHANGE RUN NAME")
-    if cfg['use_masks_loss'] is not None:
-        run_name = f"dae_softened_block_{cfg['use_masks_loss']['block_index']}_with_cls_hmbd4{timestamp}"
-    else:
-        run_name = f'dae_base_hmbd4{timestamp}'
+    # print("REMEBER TO CHANGE RUN NAME")
+    # run_name = f'dae_softened_block_7_with_cls_hmbd4{timestamp}'
     exp_name = run_name
 
     # resume_path = '/home/alyaalmsouti/VideoWise/checkpoints/dae_20260109_220615/fold_1/last.pt'
@@ -911,8 +908,8 @@ def main():
     splits_csv = pd.read_csv(cfg['splits_dir'])
     folds = len(splits_csv['split'].unique())
 
-    print("RUN ONLY FIRST FOLD")
-    fold_list = [0]
+    # print("RUN ONLY Third FOLD")
+    # fold_list = [3]
     fold_list = range(folds)
     for fold in fold_list:
         print('FOLD', fold)
@@ -934,7 +931,7 @@ def main_parallel():
 
     # one shared experiment name for all folds
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    exp_name = f"dae_{timestamp}"
+    exp_name = f"dae_lungus_base_{timestamp}"
     run_name = exp_name
     
 
