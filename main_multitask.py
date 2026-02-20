@@ -85,7 +85,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": -13,
+    "freeze_backbone": -4, 
 
     "seed": 42,
     "patience": 20,
