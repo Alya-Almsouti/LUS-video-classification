@@ -83,7 +83,7 @@ class FrameMaskDataset(Dataset):
         self.kernel = np.ones((3, 3), np.uint8)
         self.get_points = get_points
         if self.get_points:
-            json_path = '/l/users/alya.almsouti/lungus_dataset/masks_stuff/annotators_outputs_29-12_2025/merged.json'
+            json_path = '/home/alyaalmsouti/lungus_dataset/masks_stuff/annotators_outputs_29-12_2025/merged.json'
             with open(json_path, "r") as f: 
                 self.annotators_dict = json.load(f)
 
