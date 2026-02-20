@@ -60,7 +60,7 @@ CFG: Dict[str, Any] = {
 
     "encoder":"resnet18",
     "video_aggregator": "transformer",
-
+    "with_decoder_branch" : True,
     # "resume" : f"{save_dir}/multitask_segmentation_3_resnet18_transformer",
     # "resume_run_id":"8nh4ngdr",
 

@@ -66,14 +66,14 @@ CFG: Dict[str, Any] = {
     # "resume" : f"{save_dir}/binary_baselines_usfm_transformer",
     # "resume_run_id":"36gmxcux",
     # data
-    "splits_dir":f'/home/alya.almsouti/.cache/kagglehub/',
+    "splits_dir":f'{dataset_root_dir}consolidations_vs_not',
     # "splits_dir":f'{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy/5_fold/4_Classes',
     # "splits_dir":f'{dataset_root_dir}consolidations_vs_not',
-    "frames_root":f'',
+    "frames_root":f'{dataset_root_dir}/Lung_Database_Frames',
 
     "n_splits" : 5,
-    "num_classes":4,
-    "img_size":224, 
+    "img_size": 224,
+    "num_classes":2,
 
     "equal_batches":False,
     "target_per_epoch":200,
@@ -82,7 +82,7 @@ CFG: Dict[str, Any] = {
     "frame_batch_size":64,
 
     # training
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:2" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "learning_rate": 1e-5,
@@ -467,7 +467,7 @@ def getDataLoaders(train_set, val_set, cfg):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"uav4{cfg['backbone']}_{cfg['video_aggregator']}"
+    run_name = f"binary_consolidations_vs_not_2_{cfg['backbone']}_{cfg['video_aggregator']}"
     if cfg['equal_batches']:
         run_name = run_name + '_equalbatches_2'
     if cfg['hierarchical'] is not None:
@@ -508,7 +508,9 @@ def main():
     )
     # get 5 cross fold information
     labels_csv_path = os.path.join(cfg["splits_dir"], 'data_patient_zone_with_labels.csv')
-    csv_file_path = os.path.join(cfg["splits_dir"], 'splits_42.csv')
+    # csv_file_path = os.path.join(cfg["splits_dir"], 'splits.csv')
+    print("CHANGE THIS LATER")
+    csv_file_path = '/home/alyaalmsouti/lungus_dataset/removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv'
     csv_file = pd.read_csv(csv_file_path)
     labels_df = pd.read_csv(labels_csv_path)
 

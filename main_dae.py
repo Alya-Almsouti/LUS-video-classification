@@ -165,10 +165,10 @@ def maybe_save_attn_vs_heat_6heads(
     tag: str,
 ):
     Path(mask_attn_dir).mkdir(parents=True, exist_ok=True)
+    heads_len = len(CFG['use_masks_loss']['heads'])
+    fig, axes = plt.subplots(2, heads_len, figsize=(16, 8))
 
-    fig, axes = plt.subplots(2, 6, figsize=(16, 8))
-
-    for i in range(6):
+    for i in range(heads_len):
         h = heats[i].numpy()
         a = attns[i].numpy()
 
@@ -484,6 +484,8 @@ def load_checkpoint(path, model, optimizer=None, scheduler=None, device="cpu"):
 def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int, recon_vis_dir: str = None, mask_attn_dir: str = None):
     model.train()
     total_loss = 0.0
+    total_reconstruction_loss = 0.0
+    total_mask_loss = 0.0
     total_samples = 0
 
     pbar = tqdm(loader, desc="Train", leave=False)
@@ -511,6 +513,11 @@ def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int
 
         bs = images.size(0)
         total_loss += loss.item() * bs
+        total_reconstruction_loss += reconstruction_loss.item() * bs
+
+        if cfg['use_masks_loss'] != None:
+            total_mask_loss += loss_attn.item() * bs 
+
         total_samples += bs
 
         if recon_vis_dir is not None:
@@ -525,22 +532,26 @@ def train_one_epoch(model, loader, optimizer, scheduler, device, cfg, epoch: int
     if scheduler is not None:
         scheduler.step()
 
-    return {"loss": total_loss / total_samples}
+    return {"loss": total_loss / total_samples,
+             "reconstruction_loss":total_reconstruction_loss/total_samples,
+             "mask_loss": total_mask_loss/total_samples}
 
 
 @torch.no_grad()
 def validate_one_epoch(model, loader, device, cfg, epoch: int, recon_vis_dir: str = None, mask_attn_dir: str = None):
     model.eval()
     total_loss = 0.0
+    total_reconstruction_loss = 0.0
+    total_mask_loss = 0.0
+
     total_samples = 0
 
     pbar = tqdm(loader, desc="Val", leave=False)
     for step, batch in enumerate(pbar, 1):
         images = batch[0].to(device, non_blocking=True)
         images_noisy = add_gaussian_noise_in_pixel_space(images, sigma=0.1, random_noise=cfg['random_noise'])
-        # masks = batch[1].to(device, non_blocking=True) # unused for AE pretraining
 
-        reconstruction_loss, pred = model(images, images_noisy)   # your model already returns (loss, pred)
+        reconstruction_loss, pred = model(images, images_noisy)  
 
         if cfg['use_masks_loss'] != None:
             masks = batch[1].to(device, non_blocking=True)
@@ -556,12 +567,18 @@ def validate_one_epoch(model, loader, device, cfg, epoch: int, recon_vis_dir: st
         bs = images.size(0)
         total_loss += loss.item() * bs
         total_samples += bs
+        total_reconstruction_loss += reconstruction_loss.item() * bs
+
+        if cfg['use_masks_loss'] != None:
+            total_mask_loss += loss_attn.item() * bs 
 
         # optional: save a couple recon visuals during val too
         if recon_vis_dir is not None:
             maybe_save_recon_images(images_noisy, model, pred, recon_vis_dir, epoch=epoch, step=step, p=0.01, train=False)
 
-    return {"loss": total_loss / total_samples}
+    return {"loss": total_loss / total_samples,
+             "reconstruction_loss":total_reconstruction_loss/total_samples,
+             "mask_loss": total_mask_loss/total_samples}
 
 
 
@@ -680,8 +697,8 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
         if cfg["use_wandb"]:
             wandb.log({
                 "epoch": epoch,
-                "train/loss": train_metrics["loss"],
-                "val/loss": val_metrics["loss"],
+                **{f"val/{k}": v for k, v in val_metrics.items()},
+                **{f"train/{k}": v for k, v in train_metrics.items()},
                 "lr": optimizer.param_groups[0]["lr"],
             })
 
@@ -731,30 +748,6 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
         wandb.finish()
 
 # Code for running parallel 
-def gpu_is_free(gpu_id: int, util_thresh: int = 10, mem_used_thresh_mb: int = 8000) -> bool:
-    """
-    Returns True if GPU looks idle enough.
-    util_thresh: max allowed GPU utilization (%)
-    mem_used_thresh_mb: max allowed used memory (MB)
-    """
-    try:
-        out = subprocess.check_output(
-            [
-                "nvidia-smi",
-                f"--id={gpu_id}",
-                "--query-gpu=utilization.gpu,memory.used",
-                "--format=csv,noheader,nounits",
-            ],
-            text=True,
-        ).strip()
-        util_str, mem_str = [x.strip() for x in out.split(",")]
-        util = int(util_str)
-        mem_used = int(mem_str)
-        return (util <= util_thresh) and (mem_used <= mem_used_thresh_mb)
-    except Exception:
-        # If nvidia-smi is unavailable or parsing fails, don't block training.
-        return True
-
 
 def build_transforms(cfg):
     train_transforms = T.Compose([

@@ -94,7 +94,7 @@ class DAE_Downstream(nn.Module):
         if get_embed_latent:
             return self.encoder(x, get_embed_latent=True)
         feats = self.encoder(x) #(B*T, num_patches+1, 768)
-        frame_emb = feats
+        # frame_emb = feats
         if len(feats) == 2:
             feats = feats[0]
         # Apply mean pooling and concat with cls token
