@@ -58,23 +58,24 @@ CFG: Dict[str, Any] = {
     
     # "with_decoder_branch": False,
     "seg_loss_weight": 0,
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls_hmbd420260212_165026",
+    # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls_hmbd420260212_165026",
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls",
 
-    # "splits_dir": f"{dataset_root_dir}blines_vs_consolidations/5_fold/4_Classes",
-    "splits_dir": f"/home/alya.almsouti/.cache/kagglehub",
-    # "splits_dir": f"{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy",
-    # "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
-    "frames_root": f"",
-    # "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
-    "mask_paths_csv_path": f"/home/alya.almsouti/.cache/kagglehub/mask_folder_paths.csv",
+    # "splits_dir": f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes",
+    # "splits_dir": f"/home/alya.almsouti/.cache/kagglehub",
+    "splits_dir": f"{dataset_root_dir}consolidations_vs_not",
+    "frames_root": f"{dataset_root_dir}Lung_Database_Frames",
+    # "frames_root": f"",
+    "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked.csv",
+    # "mask_paths_csv_path": f"/home/alya.almsouti/.cache/kagglehub/mask_folder_paths.csv",
 
     "n_splits": 5,
     "img_size": 224,
-    "num_classes": 4,
+    "num_classes": 2,
     "max_len": 150,
     "batch_size": 2,
 
-    "device": "cuda" if torch.cuda.is_available() else "cpu",
+    "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     "num_workers": 2,
     "equal_batches": False,
@@ -84,7 +85,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": -13,
+    "freeze_backbone": -4, 
 
     "seed": 42,
     "patience": 20,
@@ -327,7 +328,7 @@ def main():
 
     cfg = CFG.copy()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"daedownstream_hmbd51_otherclasses_linear_prob_{cfg['freeze_backbone']}_{timestamp}"
+    run_name = f"daedownstream_consolidation_vs_not_{cfg['freeze_backbone']}_{timestamp}"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split("/")[-1]
@@ -361,7 +362,8 @@ def main():
 
 
     mask_paths_df = configure_mask_df(cfg)
-    splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits_42.csv"))
+    splits_df = pd.read_csv(f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv")
+    # splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits.csv"))
     labels_df = pd.read_csv(os.path.join(cfg["splits_dir"], "data_patient_zone_with_labels.csv"))
 
     # If im resuming block
@@ -391,7 +393,8 @@ def main():
         fold_list = [args.fold]
     else:
         fold_list = list(range(cfg["n_splits"]))
-    # fold_list = [3]
+    print("ONLY THIRD FOLD")
+    fold_list = [3]
     # If i want to resume its different idk
     for fold in fold_list:
         train_one_fold(
