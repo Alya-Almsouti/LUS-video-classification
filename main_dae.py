@@ -105,9 +105,6 @@ CFG: Dict[str, Any] = {
             0,
             1,
             2,
-            3,
-            4,
-            5
         ],
         "block_index": 11,
         "smoothing_eps": 0.1,
@@ -941,7 +938,7 @@ def main_parallel():
     # one shared experiment name for all folds
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    exp_name = f"dae_hmd51_base_pretrained_{timestamp}"
+    exp_name = f"dae_hmd51_pretrained_block11_3heads{timestamp}"
     run_name = exp_name
     
 

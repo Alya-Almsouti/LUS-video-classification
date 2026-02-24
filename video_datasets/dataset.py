@@ -32,7 +32,7 @@ class GroupedVideoDataset(Dataset):
             if patient_id in patients_list:
                 id, label, frames_path = row.Patient_Zone_ID, row.label, row.frames_path
                 # id, label, frames_path = row.setup, row.label, row.frames_path
-                print("CHANGE THIS LINEEE!!!")
+                # print("CHANGE THIS LINEEE!!!")
                 label = label_map[label]
                 self.patient_vid_ids_with_labels.append((id, label, frames_path))
 

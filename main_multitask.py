@@ -53,14 +53,10 @@ CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "dae_downstream", #multitask
     "patch_aggregation" : "cls",
-    # "backbone": "resnet18",
-    # "video_aggregator": "transformer",
     
-    # "with_decoder_branch": False,
     "seg_loss_weight": 0,
-    # "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_softened_block_7_with_cls_hmbd420260212_165026",
-    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_base_hmbd420260219_093929",
-
+    "pretrained_model_path":f"{base_checkpoints_path}checkpoints/dae_hmbd51_pretrained_base20260220_125657",
+    "other_classes":True,
     # "splits_dir": f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes",
     "splits_dir": f"/home/alya.almsouti/.cache/kagglehub",
     # "splits_dir": f"{dataset_root_dir}consolidations_vs_not",
@@ -85,7 +81,7 @@ CFG: Dict[str, Any] = {
     "weight_decay": 0.01,
 
     "probing_epochs": 3,
-    "freeze_backbone": -13, 
+    "freeze_backbone":1, 
 
     "seed": 42,
     "patience": 20,
@@ -143,6 +139,7 @@ if os.path.exists(config_path):
     with open(config_path, "r") as f:
         cfg = json.load(f)
         model_cfg = cfg['model_cfg']
+        model_cfg['use_imagenet_pretrained_weights'] = cfg['use_imagenet_pretrained_weights']
 
 
 # =========================
@@ -304,6 +301,9 @@ def train_one_fold(fold, splits_df, mask_paths_df, train_transforms, val_transfo
                 T_max=cfg["epochs"] - epoch,
                 eta_min=cfg["learning_rate"] * 0.1,
             )
+            print('enabled partial/full finetuning')
+            print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
+            print(f"Frozen params: {count_frozen_params(model)/1e6:.2f}M")
 
         if epochs_no_improve >= cfg["patience"]:
             print(f"Early stopping triggered after {cfg['patience']} epochs without improvement.")
@@ -363,7 +363,10 @@ def main():
 
     mask_paths_df = configure_mask_df(cfg)
     # splits_df = pd.read_csv(f"{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv")
-    splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits_42.csv"))
+    if cfg['other_classes']:
+        splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits_42.csv"))
+    else:
+        splits_df = pd.read_csv(os.path.join(cfg["splits_dir"], "splits_4.csv"))
     labels_df = pd.read_csv(os.path.join(cfg["splits_dir"], "data_patient_zone_with_labels.csv"))
 
     # If im resuming block
@@ -393,8 +396,8 @@ def main():
         fold_list = [args.fold]
     else:
         fold_list = list(range(cfg["n_splits"]))
-    # print("ONLY THIRD FOLD")
-    # fold_list = [3]
+    # print("ONLY FIRST FOLD")
+    # fold_list = [0]
     # If i want to resume its different idk
     for fold in fold_list:
         train_one_fold(
