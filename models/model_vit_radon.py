@@ -1,283 +1,194 @@
+import math
+import warnings
+from functools import partial
+
+import torch
 import torch.nn as nn
 import torchvision.models as models
-import torch
+import timm
+
 from models.image_encoder.hico_image_encoder import ResNetUSCL
 from models.usfm_image_encoder.vision_transformer import VisionTransformer
 from models.usfm_image_encoder.load_pretrained import load_pretrained
-from functools import partial
-# from image_encoder.hico_image_encoder import ResNetUSCL
-import math
+
+warnings.simplefilter("error", FutureWarning)
+
+_USFM_EMB_DIM = 768
+_VIT_SMALL_EMB_DIM = 384
+_VIT_TINY_EMB_DIM = 192
+
 
 class SinusoidalPositionalEncoding(nn.Module):
     def __init__(self, embedding_dim: int, max_len: int = 150):
         super().__init__()
-        pe = torch.zeros(max_len, embedding_dim)                           
+        pe = torch.zeros(max_len, embedding_dim)
         position = torch.arange(0, max_len, dtype=torch.float32).unsqueeze(1)
         div_term = torch.exp(
-            torch.arange(0, embedding_dim, 2, dtype=torch.float32) *
-            (-math.log(10000.0) / embedding_dim)
+            torch.arange(0, embedding_dim, 2, dtype=torch.float32)
+            * (-math.log(10000.0) / embedding_dim)
         )
         pe[:, 0::2] = torch.sin(position * div_term)
         pe[:, 1::2] = torch.cos(position * div_term)
-
-        self.pe = nn.Parameter(pe) 
-        
+        self.pe = nn.Parameter(pe)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        x: (B, T, D)
-        returns: (B, T, D) with learned positions added
-        """
         T = x.size(1)
-        return x + self.pe[:T].unsqueeze(0)   # (1, T, D)
+        return x + self.pe[:T].unsqueeze(0)
 
 
-class HicoTransfromerRadon(nn.Module):
-    def __init__(self, state_dict_path, embedding_dim=256, num_classes=5,
-                 nhead=4, num_layers=4, dim_feedforward=512, dropout=0.1,
-                 freeze_image_encoder=0, backbone='resnet50',
-                 add_new_dropout_layer=False, p_proj=0.3, p_cat=0.5,
-                 use_separate_transformer=False, radon_type=1, average_and_concat = True):
-        super(HicoTransfromerRadon, self).__init__()
+class BaselineRadon(nn.Module):
+    def __init__(
+        self,
+        backbone: str = "hico",
+        video_aggregator: str = "transformer",
+        num_classes: int = 4,
+        embedding_dim: int = 512,
+        radon_type: int = 1,
+        join_after_transformer: bool = False,
+    ):
+        super().__init__()
 
+        self.embedding_dim = embedding_dim
         self.backbone = backbone
-        self.use_separate_transformer = use_separate_transformer
-        self.average_and_concat=average_and_concat
+        self.video_aggregator = video_aggregator
+        self.radon_type = radon_type
+        self.join_after_transformer = join_after_transformer
+
         # === IMAGE ENCODER ==============================
-        self._init_image_encoder(embedding_dim, state_dict_path, p_proj, p_cat)
+        self._init_image_encoder()
 
-        if backbone == 'resnet50_projected':
-            self.proj = nn.Linear(2048, embedding_dim)
-        if backbone == 'usfm_projected':
-            self.proj = nn.Linear(768, embedding_dim)
-
-        if backbone == 'resnet50':
-            embedding_dim = 2048
-            dim_feedforward = 4096
-        elif backbone == 'usfm':
-            embedding_dim = 768
-            dim_feedforward = 1536
-
-        self.img_dim = embedding_dim
+        if self.backbone in ["usfm"]:
+            self.projection_layer = nn.Linear(_USFM_EMB_DIM, embedding_dim)
+        elif self.backbone in ["hico", "resnet18"]:
+            self.projection_layer = nn.Linear(embedding_dim, embedding_dim)
+        elif self.backbone in ["vit_small"]:
+            self.projection_layer = nn.Linear(_VIT_SMALL_EMB_DIM, embedding_dim)
+        elif self.backbone in ["vit_tiny"]:
+            self.projection_layer = nn.Linear(_VIT_TINY_EMB_DIM, embedding_dim)
+        else:
+            raise ValueError(f"Unknown backbone: {self.backbone}")
 
         # === RADON ENCODER ==============================
-        if radon_type == 1:
-            self.radon_in,self.radon_hidden, self.radon_out = 10, 32, 16
+        if self.radon_type == 1:
+            self.radon_in, self.radon_hidden, self.radon_out = 10, 32, 16
         else:
-            self.radon_in,self.radon_hidden, self.radon_out = 201, 128, 64
+            self.radon_in, self.radon_hidden, self.radon_out = 101, 128, 64
 
         self.radon_mlp = nn.Sequential(
             nn.Linear(self.radon_in, self.radon_hidden),
             nn.ReLU(inplace=True),
-            nn.Linear(self.radon_hidden, self.radon_out)
+            nn.Linear(self.radon_hidden, self.radon_out),
         )
 
-        if use_separate_transformer:
-            # === SEPARATE TRANSFORMER MODE ==========================
-            # Image transformer
-            self.img_posenc = SinusoidalPositionalEncoding(self.img_dim)
-            self.img_cls_token = nn.Parameter(torch.zeros(1, 1, self.img_dim))
-            img_enc_layer = nn.TransformerEncoderLayer(
-                d_model=self.img_dim, nhead=nhead,
-                dim_feedforward=dim_feedforward,
-                dropout=dropout, batch_first=True, activation="gelu",
-            )
-            self.img_transformer = nn.TransformerEncoder(img_enc_layer, num_layers=num_layers)
-            self.img_norm = nn.LayerNorm(self.img_dim)
+        # freeze backbone
+        for p in self.image_encoder.parameters():
+            p.requires_grad = False
 
-            # Radon transformer
-            self.radon_posenc = SinusoidalPositionalEncoding(self.radon_out)
-            self.radon_cls_token = nn.Parameter(torch.zeros(1, 1, self.radon_out))
-            radon_enc_layer = nn.TransformerEncoderLayer(
-                d_model=self.radon_out, nhead=max(1, nhead // 2),
-                dim_feedforward=max(128, 4 * self.radon_out),
-                dropout=dropout, batch_first=True, activation="gelu",
-            )
-            self.radon_transformer = nn.TransformerEncoder(
-                radon_enc_layer, num_layers=max(1, num_layers // 2)
-            )
-            self.radon_norm = nn.LayerNorm(self.radon_out)
+        # === VIDEO AGGREGATOR & HEAD ====================
+        if self.video_aggregator == "transformer":
+            num_layers, nhead, dim_feedforward, dropout = 2, 4, 1024, 0.3
 
-            head_in = self.img_dim + self.radon_out
+            def make_enc(d):
+                layer = nn.TransformerEncoderLayer(
+                    d_model=d,
+                    nhead=nhead,
+                    dim_feedforward=dim_feedforward,
+                    dropout=dropout,
+                    batch_first=True,
+                    activation="gelu",
+                )
+                return nn.TransformerEncoder(layer, num_layers=num_layers)
+
+            if not self.join_after_transformer:
+                self.token_dim = embedding_dim + self.radon_out
+                self.posenc = SinusoidalPositionalEncoding(self.token_dim)
+                self.transformer = make_enc(self.token_dim)
+                self.cls_token = nn.Parameter(torch.zeros(1, 1, self.token_dim))
+                self.norm = nn.LayerNorm(self.token_dim * 2)
+                self.head = nn.Linear(self.token_dim * 2, num_classes)
+            else:
+                self.frame_dim = embedding_dim
+                self.radon_dim = self.radon_out
+
+                self.posenc_frame = SinusoidalPositionalEncoding(self.frame_dim)
+                self.posenc_radon = SinusoidalPositionalEncoding(self.radon_dim)
+
+                self.transformer_frame = make_enc(self.frame_dim)
+                self.transformer_radon = make_enc(self.radon_dim)
+
+                self.cls_frame = nn.Parameter(torch.zeros(1, 1, self.frame_dim))
+                self.cls_radon = nn.Parameter(torch.zeros(1, 1, self.radon_dim))
+
+                out_dim = 2 * self.frame_dim + 2 * self.radon_dim
+                self.norm = nn.LayerNorm(out_dim)
+                self.head = nn.Linear(out_dim, num_classes)
 
         else:
-            # === ORIGINAL SINGLE TRANSFORMER MODE ===================
-            total_dim = embedding_dim + self.radon_out
-            self.posenc = SinusoidalPositionalEncoding(total_dim)
-            self.cls_token = nn.Parameter(torch.zeros(1, 1, total_dim))
-            enc_layer = nn.TransformerEncoderLayer(
-                d_model=total_dim, nhead=nhead,
-                dim_feedforward=dim_feedforward,
-                dropout=dropout, batch_first=True, activation="gelu",
-            )
-            self.transformer = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
-            self.norm = nn.LayerNorm(total_dim)
-            head_in = total_dim
+            raise ValueError(f"Video Aggregator method is not defined: {self.video_aggregator}")
 
-        # === CLASSIFIER =============================================
-        if add_new_dropout_layer != 0:
-            self.head = nn.Sequential(nn.Dropout(p=add_new_dropout_layer),
-                                      nn.Linear(head_in, num_classes))
+    def _init_image_encoder(self, state_dict_path=None):
+        if self.backbone == "vit_small":
+            self.image_encoder = timm.create_model("vit_small_patch16_224", pretrained=True, num_classes=0)
+
+        print("Loaded Baseline model with backbone:", self.backbone)
+
+    def enable_partial_fituning(self):
+        if self.backbone == "usfm":
+            for name, module in self.image_encoder.blocks.named_children():
+                if int(name) >= 8:
+                    for p in module.parameters():
+                        p.requires_grad = True
+        elif self.backbone == "hico":
+            for name, module in self.image_encoder.named_children():
+                if name in ["l4", "l5", "lf", "linear"]:
+                    for p in module.parameters():
+                        p.requires_grad = True
         else:
-            self.head = nn.Linear(head_in, num_classes)
-
-        # === FREEZE ENCODER LOGIC (unchanged) =======================
-        if freeze_image_encoder > 0:
             for p in self.image_encoder.parameters():
-                p.requires_grad = False
-            if self.backbone == 'usfm_projected':
-                for p in self.image_encoder.blocks[-1].parameters():
-                    p.requires_grad = True
-                for p in self.image_encoder.fc_norm.parameters():
-                    p.requires_grad = True
-            if self.backbone == 'resnet50_projected':
-                for param in self.image_encoder.layer4.parameters():
-                    param.requires_grad = True
-                for param in self.image_encoder.fc.parameters():
-                    param.requires_grad = True
-        if freeze_image_encoder == 2:
-            self.linear_probe = nn.Linear(embedding_dim, embedding_dim)
-            
+                p.requires_grad = True
 
-        print(f"Initialized HicoTransformerRadon | separate={use_separate_transformer} "
-              f"| img_dim={self.img_dim} | radon_out={self.radon_out}")
-    def _init_image_encoder(self, embedding_dim,state_dict_path,p_proj, p_cat):
-        if self.backbone == 'hico':
-            self.image_encoder = ResNetUSCL(embedding_dim,p_proj, p_cat)
-            if not state_dict_path:
-                state_dict_path = "/home/alyaalmsouti/VideoWise/checkpoints/hico/best_model.pth"
-            print('Loading from ', state_dict_path, '...')
-            state_dict = torch.load(state_dict_path)
-            new_dict = {k: state_dict[k] for k in list(state_dict.keys())
-                        if not (k.startswith('l')
-                                | k.startswith('fc'))}  # # discard MLP and fc
-            model_dict = self.image_encoder.state_dict()
-            model_dict.update(new_dict)
-            self.image_encoder.load_state_dict(model_dict)
+    def _make_kpm(self, attn_mask: torch.Tensor, device) -> torch.Tensor:
+        # attn_mask: (B,T) 1=valid, 0=pad  -> key_padding_mask True=pad
+        kpm = (attn_mask == 0)
+        cls_pad = torch.zeros(attn_mask.size(0), 1, dtype=torch.bool, device=device)
+        return torch.cat([cls_pad, kpm], dim=1)
 
-        elif self.backbone == 'resnet50' or self.backbone == 'resnet50_projected':
-            self.image_encoder = models.resnet50(weights=None)  
-            self.image_encoder.fc = nn.Identity()
-            if not state_dict_path:
-                state_dict_path = '/home/alya.almsouti/Desktop/Thesis/USFM/logs/finetune/Cls/class_labels_less/vit/USFM/resnet_backbone/outputs/best_ckpt.pth'
-            state_dict = torch.load(state_dict_path, map_location="cpu")
-            if isinstance(state_dict, dict) and all(isinstance(k, str) for k in state_dict.keys()):
-                state_dict = {k: v for k, v in state_dict.items() if not k.startswith("fc.")}
-            self.image_encoder.load_state_dict(state_dict, strict=False)
+    def forward(self, x, attn_mask=None, radon_vals=None):
+        B, T, C, H, W = x.shape
+        x = x.view(B * T, C, H, W)
+        frame_emb = self.image_encoder(x)
+        frame_emb = self.projection_layer(frame_emb).view(B, T, -1)   # (B,T,emb)
+        radon_emb = self.radon_mlp(radon_vals)                        # (B,T,radon_out))
+        if self.video_aggregator == "transformer":
+            if not self.join_after_transformer:
+                tokens = torch.cat([frame_emb, radon_emb], dim=-1)     # (B,T,token_dim)
+                z = self.posenc(tokens)
+                z = torch.cat([self.cls_token.expand(B, 1, -1), z], dim=1)
 
-        elif self.backbone == 'usfm' or self.backbone == 'usfm_projected':
-            self.image_encoder=VisionTransformer(norm_layer=partial(nn.LayerNorm, eps=1e-6))
-            if not state_dict_path:
-                state_dict_path = '/home/alya.almsouti/Desktop/Thesis/USFM/logs/finetune/Cls/class_labels_less/vit/USFM/linear_head/outputs/best_ckpt.pth'
-            load_pretrained(state_dict_path, self.image_encoder)
+                kpm = self._make_kpm(attn_mask, attn_mask.device)
+                z = self.transformer(z, src_key_padding_mask=kpm)
 
+                vid_emb = torch.cat([z[:, 0], z[:, 1:].mean(dim=1)], dim=-1)
+                return self.head(self.norm(vid_emb))
 
-        print('LOADED: ', self.backbone)
+            # --- join_after_transformer=True ---
+            zf = self.posenc_frame(frame_emb)
+            zr = self.posenc_radon(radon_emb)
 
-    def forward(self, x, radon_vals, attn_mask):
-        """
-            x: input of dimension(batch_size, num_frames, channels, height, width)
-            radon_vals: (batch_size, num_frames, 201)
-        """
+            zf = torch.cat([self.cls_frame.expand(B, 1, -1), zf], dim=1)
+            zr = torch.cat([self.cls_radon.expand(B, 1, -1), zr], dim=1)
 
-        batch_size = x.size(0)
-        num_frames = x.size(1)
-        key_padding = (attn_mask == 0)
-        cls_pad = torch.zeros(batch_size, 1, dtype=torch.bool, device=attn_mask.device)
+            kpm = self._make_kpm(attn_mask, attn_mask.device)
 
-        # ---  frame feature extraction ------------------------
-        x = x.reshape(-1, x.size(2), x.size(3), x.size(4)) # to (batch_size * num_frames, channels, height, width)
-        frame_embeddings = self.image_encoder(x)
-        if self.backbone == 'resnet50_projected' or self.backbone == 'usfm_projected':
-            frame_embeddings = self.proj(frame_embeddings)
-        frame_embeddings = frame_embeddings.reshape(batch_size, num_frames, -1)  # (batch size,frames,embedding dim)
+            zf = self.transformer_frame(zf, src_key_padding_mask=kpm)  # (B,T+1,frame_dim)
+            zr = self.transformer_radon(zr, src_key_padding_mask=kpm)  # (B,T+1,radon_dim)
 
-        # ---  radon features ----------------------------------
-        radon_embeddings = self.radon_mlp(radon_vals)
+            vf = torch.cat([zf[:, 0], zf[:, 1:].mean(dim=1)], dim=-1)  # (B,2*frame_dim)
+            vr = torch.cat([zr[:, 0], zr[:, 1:].mean(dim=1)], dim=-1)  # (B,2*radon_dim)
 
-        if not self.use_separate_transformer:
-            # ---- ConCAT before transformers ----
-            combined = torch.cat((frame_embeddings, radon_embeddings), dim=-1) # (B, T, img_dim + radon_out)
-            z = self.posenc(combined)                                          # (B, T, img_dim + radon_out)
-            cls_tokens = self.cls_token.expand(batch_size, -1, -1)                     # (B, 1, img_dim + radon_out)
-            z = torch.cat([cls_tokens, z], dim=1)                                      # (B, T+1, img_dim + radon_out)
-            # Update key padding mask: add "valid" for CLS at front
-            key_padding_mask = torch.cat([cls_pad, key_padding], dim=1)           # (B, T+1)
-            # Encode with Transformer
-            z = self.transformer(z, src_key_padding_mask=key_padding_mask)             # (B, T+1, img_dim + radon_out)
-            vid_emb = self.norm(z[:, 0, :])                                            # (B, img_dim + radon_out)
-            logits = self.head(vid_emb)                                                # (B, num_classes)
-            return logits
-        else:
-            # ---- IMAGE STREAM ----
-            zi = self.img_posenc(frame_embeddings)                               # (B, T, img_dim)
-            cls_i = self.img_cls_token.expand(batch_size, -1, -1)                         # (B, 1, img_dim)
-            zi = torch.cat([cls_i, zi], dim=1)                                   # (B, T+1, img_dim)
-            key_padding_i = torch.cat([cls_pad, key_padding], dim=1)             # (B, T+1)
-            zi = self.img_transformer(zi, src_key_padding_mask=key_padding_i)    # (B, T+1, img_dim)
-            vid_emb = self.img_norm(zi[:, 0, :])                                 # (B, img_dim)
+            vid_emb = torch.cat([vf, vr], dim=-1)
+            return self.head(self.norm(vid_emb))
 
-            # ---- RADON STREAM ----
-            zr = self.radon_posenc(radon_embeddings)                             # (B, T, radon_out)
-            cls_r = self.radon_cls_token.expand(batch_size, 1, -1)                        # (B, 1, radon_out)
-            zr = torch.cat([cls_r, zr], dim=1)                                   # (B, T+1, radon_out)
-            key_padding_r = torch.cat([cls_pad, key_padding], dim=1)             # (B, T+1)
-            zr = self.radon_transformer(zr, src_key_padding_mask=key_padding_r)  # (B, T+1, radon_out)
-            rad_emb = self.radon_norm(zr[:, 0, :])                               # (B, radon_out)
+        tokens = torch.cat([frame_emb, radon_emb], dim=-1)             # used by pooling modes
 
-            # ---- FUSION + CLASSIFIER ----
-            fused = torch.cat([vid_emb, rad_emb], dim=-1)                        # (B, img_dim + radon_out)
-            logits = self.head(fused)                                            # (B, num_classes)
-            return logits
-
-
-
-# from torch.cuda.amp import GradScaler, autocast
-# if __name__ == '__main__':
-#     model = ResnsetVideoWise(
-#         state_dict_path="/home/alya.almsouti/Desktop/Thesis/HiCo/outputs/base/best_model.pth",
-#         embedding_dim=256, num_classes=5,
-#         nhead=4, num_layers=2,
-#         dim_feedforward=256, dropout=0.1,
-#         freeze_image_encoder=False
-#     )
-#     # model = model.to(memory_format=torch.channels_last)
-    
-
-#     model = model.to('cuda')
-#     B, T, C, H, W = 1, 1108, 3, 224, 224
-#     x = torch.randn(B, T, C, H, W).cuda()
-#     attn_mask = torch.ones(B, T, dtype=torch.long).cuda()
-
-
-#     print("Current allocated:", torch.cuda.memory_allocated() / 1024**2, "MB")
-#     print("Max allocated:", torch.cuda.max_memory_allocated() / 1024**2, "MB")
-
-#     total_params = sum(p.numel() for p in model.parameters())
-#     total_buffers = sum(b.numel() for b in model.buffers())
-#     bytes_per_elem = next(model.parameters()).element_size()  # 4=float32, 2=fp16/bf16
-
-#     print("Params:", total_params)
-#     print("Param mem:", (total_params*bytes_per_elem)/1024**2, "MB")
-   
-
-#     torch.cuda.reset_peak_memory_stats()
-#     scaler = GradScaler(enabled=True)
-
-#     with autocast(enabled=True):
-#             out = model(x, attn_mask)
-#             loss = out.mean()
-    
-#     print('loss:', loss)
-#     scaler.scale(loss).backward()
-#     print('loss:', loss)
-#     # scaler.step(optimizer)
-#     # scaler.update()
-
-#     # # forward + backward
-#     # out = model(x, attn_mask)
-#     # loss = out.mean()
-#     # loss.backward()
-
-#     print("Current allocated:", torch.cuda.memory_allocated() / 1024**2, "MB")
-#     print("Max allocated:", torch.cuda.max_memory_allocated() / 1024**2, "MB")
+        raise ValueError(f"Unknown video_aggregator: {self.video_aggregator}")

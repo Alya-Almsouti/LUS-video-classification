@@ -23,7 +23,6 @@ import json
 from utils.core import *
 from utils.core import _metrics_from_preds
 from video_datasets.dataset import GroupedVideoDataset, collate_videos, FixedMixStratifiedBatchSampler
-from video_datasets.frame_dataset import FrameDataset
 import torch.nn.functional as F
 import segmentation_models_pytorch as smp
 from utils.train import configure_mask_df
@@ -59,15 +58,16 @@ CFG = {
     "project": "maskloss_multitask", 
     "other_classes":True,
     "patch_aggregation" : "cls",
-    "use_masks_loss": {
-        "weight": 2.0,
-        "heads": (0,1,2),
-        "block_index": 7,
-        "smoothing_eps": 0.1,
-        "soft_loss":True,
-        "patch_to_patch_loss":False, #not implemented
-        "with_side":False # not implemented
-    },
+    "use_masks_loss": None,
+    # "use_masks_loss": {
+    #     "weight": 2.0,
+    #     "heads": (0,1,2,3,4,5),
+    #     "block_index": 11,
+    #     "smoothing_eps": 0.1,
+    #     "soft_loss":True,
+    #     "patch_to_patch_loss":False, #not implemented
+    #     "with_side":False # not implemented
+    # },
     # "resume" : f"{save_dir}/multitask_segmentation_3_resnet18_transformer",
     # "resume_run_id":"8nh4ngdr",
 
