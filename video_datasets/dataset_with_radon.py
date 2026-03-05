@@ -16,7 +16,7 @@ from torch.utils.data import DataLoader
 import cv2
 
 class GroupedVideoDataset(Dataset):
-    def __init__(self,root_dir, patients_list, labels_df, max_len, num_classes,transform=None, get_frames_chosen = False, radon_type=1):
+    def __init__(self,root_dir, patients_list, labels_df, max_len, num_classes,transform=None, radon_type=1):
         self.patient_vid_ids_with_labels = []
 
         for row in labels_df.itertuples(index=False):
@@ -30,7 +30,6 @@ class GroupedVideoDataset(Dataset):
         self.max_len = max_len
         self.transform = transform
         self.data_set_name = os.path.basename(root_dir)
-        self.get_frames_chosen = get_frames_chosen
         self.radon_type = radon_type
 
     def __len__(self):
@@ -52,16 +51,15 @@ class GroupedVideoDataset(Dataset):
             frames.append(img)
         frames_tensor = torch.stack(frames)  # (T, C, H, W)
 
-        if self.radon_type:
-            radon_values =[]
-            for i, path in enumerate(frame_paths):
-                img_path = os.path.join(frames_folder, path)
-                gray = cv2.cvtColor(cv2.resize(cv2.imread(img_path), (224, 224)), cv2.COLOR_BGR2GRAY)
-                radon_values.append(self.get_radon_values_from_sinogram(os.path.join(frames_folder,path),gray))
-            radon_values_tensor=torch.stack(radon_values)
-            return frames_tensor, radon_values_tensor, label, patient_zone_id    
+        radon_values =[]
+        for i, path in enumerate(frame_paths):
+            img_path = os.path.join(frames_folder, path)
+            gray = cv2.cvtColor(cv2.resize(cv2.imread(img_path), (224, 224)), cv2.COLOR_BGR2GRAY)
+            values_from_function = self.get_radon_values_from_sinogram(os.path.join(frames_folder,path),gray)
+            radon_values.append(values_from_function)
+        radon_values_tensor=torch.stack(radon_values)
+        return frames_tensor, radon_values_tensor, label, patient_zone_id    
 
-        return frames_tensor, label, patient_zone_id 
     
     def get_gaussian_distributed_frames(self, frame_paths):
         frame_paths = sorted(
@@ -219,8 +217,15 @@ def get_mean_line_intensitie_across_angles(sinogram_path, gray,y_cut_value, angl
         else:
             line_intensity_mean = float(0)  # no pixels intersected
         line_intensities_mean.append(line_intensity_mean)
-    print("TODO: normalize mean line intensities")
-    return torch.tensor(line_intensities_mean)
+    
+    line_intensities_mean = torch.tensor(line_intensities_mean, dtype=torch.float32)
+    eps = 1e-6
+    mu = line_intensities_mean.mean()
+    sigma = line_intensities_mean.std(unbiased=False).clamp_min(eps)
+    line_intensities_mean = (line_intensities_mean - mu) / sigma
+
+    return line_intensities_mean
+
 
 def _fixed_len_tensor(vals: List[float], length: int, fill: float = 0) -> torch.Tensor:
     """Pad or truncate a list to a fixed length and return a float32 tensor. if i get less than 5 max lines i return 0s instead"""
@@ -285,14 +290,20 @@ def get_highest_five_lines(b_peaks, y_cut_value, gray, max_lines=5, bin_deg=5):
 
 
     return_rho_shifted = _fixed_len_tensor(return_rho_shifted, max_lines)
+    
     return_intensity = _fixed_len_tensor(return_intensity, max_lines)
-    return_intensity = (return_intensity - (55.59) ) / 27.82
+    eps = 1e-6
+    mu = return_intensity.mean()
+    sigma = return_intensity.std(unbiased=False).clamp_min(eps)
+    return_intensity = (return_intensity - mu) / sigma
+
 
     return_degree = _fixed_len_tensor(return_degree, max_lines, fill = 180)
     return_degree = (return_degree - 130) / (230 - 130)
 
     
-    return torch.cat((return_intensity, return_degree, return_rho_shifted), dim=0)
+    # return torch.cat((return_intensity, return_degree, return_rho_shifted), dim=0)
+    return torch.cat((return_intensity, return_degree), dim=0)
 
 
 def collate_videos(batch):

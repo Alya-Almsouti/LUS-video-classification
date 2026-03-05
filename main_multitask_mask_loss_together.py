@@ -23,7 +23,6 @@ import json
 from utils.core import *
 from utils.core import _metrics_from_preds
 from video_datasets.dataset import GroupedVideoDataset, collate_videos, FixedMixStratifiedBatchSampler
-from video_datasets.frame_dataset import FrameDataset
 import torch.nn.functional as F
 import segmentation_models_pytorch as smp
 from utils.train import configure_mask_df
