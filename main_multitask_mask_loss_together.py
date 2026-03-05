@@ -58,18 +58,17 @@ CFG = {
     "project": "maskloss_multitask", 
     "other_classes":False,
     "patch_aggregation" : "cls",
-    # "use_masks_loss": None,
     "use_masks_loss": {
         "weight": 2.0,
-        "heads": (0,1,2,3,4,5),
+        "heads": (0,1,2),
         "block_index": 11,
         "smoothing_eps": 0.1,
         "soft_loss":True,
-        "patch_to_patch_loss":False, 
+        "patch_to_patch_loss":False, #not implemented
         "with_side":False # not implemented
     },
-    # "resume" : f"{save_dir}/multitask_segmentation_3_resnet18_transformer",
-    # "resume_run_id":"8nh4ngdr",
+    # "resume" : f"{save_dir}/multitask_withmaskloss_20260225_093807",
+    # "resume_run_id":"oxm8j15o",
 
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
@@ -82,7 +81,7 @@ CFG = {
     "img_size": 224,
     "num_classes":4,
     "max_len" : 150,
-    "batch_size": 2,
+    "batch_size": 1,
     "seg_loss_weight": 0,
     # training
     "device": "cuda:0" if torch.cuda.is_available() else "cpu",
@@ -97,7 +96,7 @@ CFG = {
 
     "seed": 42,
     "print_every": 50,
-    "patience": 100,      
+    "patience": 50,      
     "optimizer": "adamw",  
 
     "label_smoothing":0.1,
