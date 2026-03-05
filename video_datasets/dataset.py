@@ -112,6 +112,8 @@ class GroupedVideoDataset(Dataset):
             indices = np.arange(n)
             center  = (n - 1) / 2
             sigma   = n / 4
+            if self.max_len == 1:
+                return [frame_paths[center]], center
             # Gaussian weights centered in the middle
             weights = np.exp(-0.5 * ((indices - center) / sigma) ** 2)
             weights /= weights.sum()

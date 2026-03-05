@@ -322,7 +322,18 @@ def main():
 
     plot_block_head_distances(cls_mean, cls_std, blocks, "CLS Expected Distance", out_cls)
     plot_block_head_distances(all_mean, all_std, blocks, "Mask-center Query Expected Distance", out_all)
+    out_file = os.path.join(args.exp_dir, f"attn_dist_{args.split}_values.npz")
 
+    np.savez(
+        out_file,
+        cls_mean=cls_mean,
+        cls_std=cls_std,
+        all_mean=all_mean,
+        all_std=all_std,
+        blocks=np.array(blocks) if blocks is not None else np.array([])
+    )
+
+    print(f"Saved attention distance values to {out_file}")
 
 if __name__ == "__main__":
     main()
