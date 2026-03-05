@@ -48,11 +48,17 @@ def get_1d_sincos_pos_embed_from_grid(embed_dim, pos):
 # Attention capture (works for BOTH modes)
 # - pass either your model (pretrained=False) or model.encoder (pretrained=True)
 # ----------------------------
-def enable_attn_capture(model, block_i: int):
+from types import MethodType
+
+def enable_attn_capture(model, block_i: int, patch_to_patch_loss: bool = True):
     """
-    Monkey-patch timm Attention.forward in block_i to store:
-      model.blocks[block_i].attn.last_attn  # [B, H, T, T]
-    Stores the *pure softmax* attention (pre-dropout), with gradients.
+    Monkey-patch timm Attention.forward in block_i to store attention.
+
+    If patch_to_patch_loss is True:
+        model.blocks[block_i].attn.last_attn      # [B, H, N, N]  full matrix
+
+    If patch_to_patch_loss is False:
+        model.blocks[block_i].attn.last_attn_cls  # [B, H, N-1]  CLS -> patch (no CLS token)
     """
     attn = model.blocks[block_i].attn  # timm.models.vision_transformer.Attention
 
@@ -67,11 +73,19 @@ def enable_attn_capture(model, block_i: int):
         q, k = self.q_norm(q), self.k_norm(k)
 
         q = q * self.scale
-        attn = q @ k.transpose(-2, -1)
-        attn = attn.softmax(dim=-1)
-        self.last_attn = attn  # [B, H, T, T]
-        attn = self.attn_drop(attn)
-        x = attn @ v
+        attn_weights = q @ k.transpose(-2, -1)      # [B, H, N, N]
+        attn_weights = attn_weights.softmax(dim=-1) # pure softmax, pre-dropout
+
+        if patch_to_patch_loss:
+            # original behavior: store full matrix
+            self.last_attn = attn_weights
+        else:
+            # fast mode: store only CLS -> patches (exclude CLS token)
+            # shape: [B, H, N-1], where N-1 is number of patch tokens
+            self.last_attn_cls = attn_weights[:, :, 0, 1:].contiguous()
+
+        attn_weights = self.attn_drop(attn_weights)
+        x = attn_weights @ v
 
         x = x.transpose(1, 2).reshape(B, N, C)
         x = self.proj(x)
@@ -80,6 +94,38 @@ def enable_attn_capture(model, block_i: int):
 
     attn.forward = MethodType(forward_with_capture, attn)
     return model
+# def enable_attn_capture(model, block_i, mode):
+#     """
+#     Monkey-patch timm Attention.forward in block_i to store:
+#       model.blocks[block_i].attn.last_attn  # [B, H, T, T]
+#     Stores the *pure softmax* attention (pre-dropout), with gradients.
+#     """
+#     attn = model.blocks[block_i].attn  # timm.models.vision_transformer.Attention
+
+#     def forward_with_capture(self, x):
+#         B, N, C = x.shape
+#         qkv = (
+#             self.qkv(x)
+#             .reshape(B, N, 3, self.num_heads, self.head_dim)
+#             .permute(2, 0, 3, 1, 4)
+#         )  # [3, B, H, N, Hd]
+#         q, k, v = qkv.unbind(0)
+#         q, k = self.q_norm(q), self.k_norm(k)
+
+#         q = q * self.scale
+#         attn = q @ k.transpose(-2, -1)
+#         attn = attn.softmax(dim=-1)
+#         self.last_attn = attn  # [B, H, T, T]
+#         attn = self.attn_drop(attn)
+#         x = attn @ v
+
+#         x = x.transpose(1, 2).reshape(B, N, C)
+#         x = self.proj(x)
+#         x = self.proj_drop(x)
+#         return x
+
+#     attn.forward = MethodType(forward_with_capture, attn)
+#     return model
 
 
 # ----------------------------

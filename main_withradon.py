@@ -60,10 +60,10 @@ CFG: Dict[str, Any] = {
     "backbone":"vit_small",
     "video_aggregator": "transformer",
     "radon_type":1,
-    "join_after_transformer" : True,
+    "join_after_transformer" : False,
 
-    "resume" : f"{save_dir}/radon_2_after_True_vit_small_transformer",
-    "resume_run_id":"lh33yvl2",
+    # "resume" : f"{save_dir}/radon_1_after_True_vit_small_transformer",
+    # "resume_run_id":"lh33yvl2",
     # data
 
     "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
@@ -388,7 +388,7 @@ def main():
         epochs_no_improve = 0
 
         if resume_path:
-            model.load_state_dict(ckpt["model_state"], strict=False)
+            model.load_state_dict(ckpt["model_state"], strict=True)
             optimizer.load_state_dict(ckpt["optimizer_state"])
             scheduler.load_state_dict(ckpt["scheduler_state"])
             start_epoch = ckpt.get("epoch", 0)
@@ -486,5 +486,142 @@ def main():
             wandb.finish()
 
 
+
+@torch.no_grad()
+def evaluate_radon_importance_across_folds(cfg, exp_name):
+    device = torch.device(cfg["device"])
+
+    print("\n========== RADON PERMUTATION IMPORTANCE ==========\n")
+
+    delta_f1_all = []
+
+    # Load splits info
+    labels_csv_path = os.path.join(cfg["splits_dir"], 'data_patient_zone_with_labels.csv')
+    csv_file_path = os.path.join(cfg["splits_dir"], 'splits.csv')
+
+    csv_file = pd.read_csv(csv_file_path)
+    labels_df = pd.read_csv(labels_csv_path)
+
+    for fold in range(cfg["n_splits"]):
+        print(f"\n--- Fold {fold} ---")
+         # Load best checkpoint
+        best_ckpt_path = os.path.join(
+            cfg["save_dir"],
+            exp_name,
+            f"fold_{fold}",
+            "best.pt"
+        )
+
+        if os.path.exists(best_ckpt_path):
+            print("Path exists")
+        else:
+            print("Path does not exist moving on ")
+            continue
+
+        val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
+
+        val_transforms = T.Compose(
+            [
+                T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
+                T.Resize((cfg['img_size'], cfg['img_size']),
+                         interpolation=str_to_pil_interp('bicubic')),
+                T.ToTensor(),
+                T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),
+                            std=torch.tensor(IMAGENET_DEFAULT_STD)),
+            ]
+        )
+
+        val_set = GroupedVideoDataset(
+            cfg["frames_root"],
+            val_set_ids,
+            labels_df,
+            cfg["max_len"],
+            cfg['num_classes'],
+            transform=val_transforms,
+            radon_type=cfg['radon_type']
+        )
+
+        val_loader = DataLoader(
+            val_set,
+            batch_size=cfg["batch_size"],
+            shuffle=False,
+            num_workers=cfg["num_workers"],
+            collate_fn=collate_videos,
+            pin_memory=True,
+        )
+
+        # Build model
+        model = BaselineRadon(
+            num_classes=cfg['num_classes'],
+            backbone=cfg['backbone'],
+            video_aggregator=cfg['video_aggregator'],
+            radon_type=cfg['radon_type'],
+            join_after_transformer=cfg['join_after_transformer']
+        )
+        model.to(device)
+
+       
+        ckpt = torch.load(best_ckpt_path, map_location=device, weights_only=True)
+        model.load_state_dict(ckpt["model_state"], strict=True)
+        model.eval()
+
+        all_labels = []
+        all_preds_normal = []
+        all_preds_shuffled = []
+
+        for batch in tqdm(val_loader, leave=False):
+            images = batch[0].to(device)
+            radon_vals = batch[-1].to(device)
+            labels = batch[2].to(device)
+            attn_mask = batch[3].to(device)
+
+            B = labels.size(0)
+
+            # NORMAL
+            logits_normal = model(images, attn_mask, radon_vals)
+            preds_normal = logits_normal.argmax(dim=1)
+
+            # SHUFFLED
+            # idx = torch.randperm(B)
+            # radon_shuffled = radon_vals[idx]
+            radon_zero = torch.zeros_like(radon_vals)
+            logits_shuffled = model(images, attn_mask, radon_zero)
+            preds_shuffled = logits_shuffled.argmax(dim=1)
+
+            all_labels.extend(labels.cpu().tolist())
+            all_preds_normal.extend(preds_normal.cpu().tolist())
+            all_preds_shuffled.extend(preds_shuffled.cpu().tolist())
+
+        m_normal = _metrics_from_preds(all_labels, all_preds_normal, cfg)
+        m_shuffled = _metrics_from_preds(all_labels, all_preds_shuffled, cfg)
+
+        delta_f1 = m_normal["f1_macro"] - m_shuffled["f1_macro"]
+        delta_f1_all.append(delta_f1)
+
+        print(f"Normal F1:   {m_normal['f1_macro']:.4f}")
+        print(f"Zeroed radon F1: {m_shuffled['f1_macro']:.4f}")
+        print(f"Δ F1:        {delta_f1:.4f}")
+
+    print("\n========== FINAL RESULTS ==========")
+    print(f"Mean ΔF1 across folds: {np.mean(delta_f1_all):.4f}")
+    print(f"Std  ΔF1 across folds: {np.std(delta_f1_all):.4f}")
+    results_dict = {
+        "delta_f1_per_fold": delta_f1_all,
+        "mean_delta_f1": float(np.mean(delta_f1_all)),
+        "std_delta_f1": float(np.std(delta_f1_all)),
+    }
+
+    save_path = os.path.join(cfg["save_dir"], exp_name, "radon_importance_results.json")
+
+    with open(save_path, "w") as f:
+        json.dump(results_dict, f, indent=4)
+
+    print(f"\nSaved results to: {save_path}")
+
 if __name__ == "__main__":
-    main()
+    cfg = CFG
+    run_name = f"radon_{cfg['radon_type']}_after_{cfg['join_after_transformer']}_{cfg['backbone']}_{cfg['video_aggregator']}"
+    evaluate_radon_importance_across_folds(cfg, run_name)
+
+# if __name__ == "__main__":
+#     main()

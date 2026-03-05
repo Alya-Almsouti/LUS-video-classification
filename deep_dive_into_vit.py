@@ -16,6 +16,7 @@ from tqdm import tqdm
 from utils.train import configure_mask_df
 from video_datasets.dataset import GroupedVideoDataset, collate_videos
 from models.autoencoder_downstream import DAE_Downstream
+from models.model_baseline import Baseline
 from utils.vis_helpers import enable_attn_capture
 
 
@@ -87,13 +88,14 @@ def plot_block_head_distances(mean_dist, std_dist, block_ids, title, save_path,
             x = np.arange(H)
 
         plt.plot(x, y, marker="o", linewidth=2, markersize=4,
-                 label=f"encoder_block{b}", color=color)
+                 label=f"encoder block {b+1}", color=color)
+
 
         plt.fill_between(x, y - s, y + s,
                          alpha=alpha_fill, color=color)
 
-    plt.xlabel("Sorted Attention Head" if sort_heads else "Attention Head")
-    plt.ylabel("Expected Distance")
+    plt.xlabel("Attention Head" if sort_heads else "Attention Head")
+    plt.ylabel("Mean Distance (in pixels)")
     plt.title(title)
     plt.grid(True, alpha=0.3)
     plt.legend(
@@ -106,14 +108,17 @@ def plot_block_head_distances(mean_dist, std_dist, block_ids, title, save_path,
 
 
 @torch.no_grad()
-def collect_cls_and_all(model, loader, patch: int, device: str):
+def collect_cls_and_all(model, loader, patch: int, device: str, baseline:bool = False):
     """
     Computes BOTH metrics in one pass over data:
       - CLS metric:   E[d] = sum_j Attn(CLS->j) * D[q, j]   (skips empty-mask frames)
       - ALL metric:   E[d] = sum_j Attn(q->j)   * D[q, j]   (uses q for every frame; empty mask -> q = center)
     """
     model.eval()
-    vit = model.encoder
+    if baseline:
+        vit = model.image_encoder
+    else:
+        vit = model.encoder
     nb = len(vit.blocks)
     nh = getattr(vit.blocks[0].attn, "num_heads", None) or vit.blocks[0].attn.m.num_heads
 
@@ -224,9 +229,9 @@ def make_tfms(img_size: int):
 def build_loader(cfg: dict, split: str, fold: int, batch_size: int, num_workers: int):
     frames_root = cfg["frames_root"]
     splits_dir = cfg["splits_dir"]
-    mask_csv = cfg["mask_paths_csv_path"]
+    mask_csv = cfg.get('mask_paths_csv_path', '/l/users/alya.almsouti/lungus_dataset/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv')
 
-    splits_df = pd.read_csv(os.path.join(splits_dir, "splits_42.csv"))
+    splits_df = pd.read_csv(os.path.join(splits_dir, "splits.csv"))
     labels_df = pd.read_csv(os.path.join(splits_dir, "data_patient_zone_with_labels.csv"))
     mask_paths_df = configure_mask_df(
         {"mask_paths_csv_path": mask_csv, "frames_root": frames_root, "splits_dir": splits_dir}
@@ -261,26 +266,36 @@ def build_loader(cfg: dict, split: str, fold: int, batch_size: int, num_workers:
     )
 
 
-def build_model(cfg: dict, exp_dir: str, fold: int, device: str):
+def build_model(cfg: dict, exp_dir: str, fold: int, device: str, baseline: bool = False):
     ckpt = os.path.join(exp_dir, f"fold_{fold}", "best.pt")
-    model = DAE_Downstream(
-        encoder_model_cfg=cfg["model_cfg"],
-        embedding_dim=cfg["embedding_dim"],
-        num_classes=cfg["num_classes"],
-        img_size=cfg["img_size"],
-        freeze_backbone=cfg["freeze_backbone"],
-        patch_agg=cfg["patch_aggregation"],
-    )
+    if baseline:
+        model = Baseline(num_classes=cfg['num_classes'],
+                         backbone=cfg['backbone'],
+                         video_aggregator=cfg['video_aggregator'],
+                         hierarchical=cfg['hierarchical'])
+    else:
+        model = DAE_Downstream(
+            encoder_model_cfg=cfg["model_cfg"],
+            embedding_dim=cfg["embedding_dim"],
+            num_classes=cfg["num_classes"],
+            img_size=cfg["img_size"],
+            freeze_backbone=cfg["freeze_backbone"],
+            patch_agg=cfg["patch_aggregation"],
+        )
     state = torch.load(ckpt, map_location="cpu", weights_only=True)
     model.load_state_dict(state["model_state"], strict=True)
     model = model.to(device).eval()
-    enable_attn_capture(model.encoder)
+    if baseline:
+        enable_attn_capture(model.image_encoder)
+    else:
+        enable_attn_capture(model.encoder)
     return model
 
 
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--exp_dir", required=True, type=str)
+    p.add_argument("--baseline", action="store_true")
     p.add_argument("--split", default="val", choices=["val", "train"])
     p.add_argument("--fold", default=0, type=int)
     p.add_argument("--batch_size", default=2, type=int)
@@ -296,11 +311,11 @@ def main():
     args = parse_args()
     cfg = load_cfg(args.exp_dir)
     loader = build_loader(cfg, args.split, args.fold, args.batch_size, args.num_workers)
-    model = build_model(cfg, args.exp_dir, args.fold, args.device)
+    model = build_model(cfg, args.exp_dir, args.fold, args.device, args.baseline)
 
     blocks = None if not args.blocks.strip() else [int(x) for x in args.blocks.split(",")]
 
-    cls_mean, cls_std, all_mean, all_std = collect_cls_and_all(model, loader, args.patch, args.device)
+    cls_mean, cls_std, all_mean, all_std = collect_cls_and_all(model, loader, args.patch, args.device, args.baseline)
 
     out_cls = os.path.join(args.exp_dir, f"attn_dist_{args.split}_cls.png")
     out_all = os.path.join(args.exp_dir, f"attn_dist_{args.split}_all.png")
