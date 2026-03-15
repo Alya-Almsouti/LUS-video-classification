@@ -75,8 +75,8 @@ class YNetVideoModelNew(nn.Module):
             )
             self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
             self.cls_token = nn.Parameter(torch.zeros(1, 1, embedding_dim))
-            self.norm = nn.LayerNorm(embedding_dim)
-            self.head = nn.Linear(embedding_dim, num_classes)
+            self.norm = nn.LayerNorm(embedding_dim*2)
+            self.head = nn.Linear(embedding_dim*2, num_classes)
         elif self.video_aggregator == 'weighted_pooling':
             # attention pooling uses encoder channel dim (no projection)
             self.attention = nn.Linear(embedding_dim, 1)
@@ -103,8 +103,6 @@ class YNetVideoModelNew(nn.Module):
 
         # run encoder once
         feats = self.encoder(x)
-        for i, f in enumerate(feats):
-                print(f"feat {i} shape: {f.shape}")
         encoder_final = feats[-1]                           # (B*T, C_enc, Hf, Wf)
 
         # ---- add for Grad-CAM ----
@@ -123,17 +121,6 @@ class YNetVideoModelNew(nn.Module):
         # encoder embedding
         frame_emb = encoder_final.mean(dim=[2, 3])  # (B*T, C_enc)
 
-        # if self.freeze_backbone in [2, 3, 4]:
-        #     frame_emb = self.linear_probe_layer(frame_emb) # (B*T, C_enc)
-
-        # optional decoder branch embedding (only if allowed)
-        # if self.with_decoder_branch:
-        #     dec_vec = self.decoder_pool(dec).flatten(1)   # (B*T, C_dec)
-        #     dec_emb = self.decoder_proj(dec_vec)          # (B*T, feat_dim)
-        #     enc_emb = self.projection_layer(frame_emb)          # (B*T, feat_dim)
-        #     frame_emb = torch.cat([enc_emb, dec_emb], dim=1)  # (B*T, 2*feat_dim)  
-        # elif self.video_aggregator == "transformer":
-        #     frame_emb = self.projection_layer(frame_emb)  # (B*T, feat_dim)
 
         if self.video_aggregator == "transformer":
             frame_emb = frame_emb.view(B, T, -1)          # (B, T, D)
@@ -175,7 +162,7 @@ def main():
     model = YNetVideoModelNew(
         encoder_name="resnet18",
         video_aggregator="transformer",
-        embedding_dim=256,
+        embedding_dim=512,
         num_classes=4,
         use_masks=True, 
     ).to(device)
