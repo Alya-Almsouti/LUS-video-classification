@@ -2,7 +2,6 @@ import os
 import time
 import random
 from pathlib import Path
-from typing import Dict, Any
 
 import torch
 import torch.nn as nn
@@ -24,8 +23,6 @@ import json
 from utils.core import *
 from utils.core import _metrics_from_preds
 from video_datasets.dataset import GroupedVideoDataset, collate_videos, FixedMixStratifiedBatchSampler
-from video_datasets.frame_dataset import FrameDataset
-from models.multitask_model_new import YNetVideoModelNew
 import torch.nn.functional as F
 import segmentation_models_pytorch as smp
 from utils.train import configure_mask_df
@@ -56,33 +53,36 @@ elif MACHINE == "machine108":
     dataset_root_dir="/home/alyaalmsouti/lungus_dataset/"
     base_checkpoints_path =''
 
-CFG: Dict[str, Any] = {
-    "use_wandb": True,
+CFG = {
+    "use_wandb": False,
     "project": "maskloss_multitask", 
-
+    "other_classes":False,
     "patch_aggregation" : "cls",
     "use_masks_loss": {
-        "weight": 1.0,
-        "heads": (0,1,2,3,4,5),
-        "block_index": 7,
+        "weight": 2.0,
+        "heads": (0,1,2),
+        "block_index": 11,
         "smoothing_eps": 0.1,
-        "soft_loss":True
+        "soft_loss":True,
+        "patch_to_patch_loss":False, #not implemented
+        "with_side":False # not implemented
     },
-    # "resume" : f"{save_dir}/multitask_segmentation_3_resnet18_transformer",
-    # "resume_run_id":"8nh4ngdr",
+    # "resume" : f"{save_dir}/multitask_withmaskloss_20260225_093807",
+    # "resume_run_id":"oxm8j15o",
 
-    "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy/',
+    # "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv",
     # "splits_dir":f'/home/alya.almsouti/.cache/kagglehub/',
     # "frames_root":f'',
     # "mask_paths_csv_path": f"/home/alya.almsouti/.cache/kagglehub/mask_folder_paths.csv",
-    "model_cfg":{"encoder":{"patch_size": 16,"embed_dim":384, "depth":12, "num_heads":6, "mlp_ratio": 4.0}, "decoder":{"embed_dim":384, "depth":8, "num_heads":6}},
+    "model_cfg":{"use_imagenet_pretrained_weights":True,"encoder":{"patch_size": 16,"embed_dim":384, "depth":12, "num_heads":6, "mlp_ratio": 4.0}, "decoder":{"embed_dim":384, "depth":8, "num_heads":6}},
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":4,
+    "num_classes":2,
     "max_len" : 150,
-    "batch_size": 2,
+    "batch_size": 1,
     "seg_loss_weight": 0,
     # training
     "device": "cuda:0" if torch.cuda.is_available() else "cpu",
@@ -92,11 +92,12 @@ CFG: Dict[str, Any] = {
     "backbone_learning_rate": 5e-6,
     "weight_decay": 0.01,
 
-    "freeze_backbone":1,
+    "freeze_backbone":-13,
+    "probing_epochs" : 3,
 
     "seed": 42,
     "print_every": 50,
-    "patience": 20,      
+    "patience": 50,      
     "optimizer": "adamw",  
 
     "label_smoothing":0.1,
@@ -104,7 +105,6 @@ CFG: Dict[str, Any] = {
     "embedding_dim": 512,
     "save_dir": save_dir,
 
-    "pretrained_model_folder": "/data/alyaalmsouti/checkpoints/unet_new_20260211_091530"
 }
 
 
@@ -123,7 +123,7 @@ def maybe_save_attn_vs_heat_6heads(
 
     fig, axes = plt.subplots(2, 6, figsize=(16, 8))
 
-    for i in range(6):
+    for i in range(len(heats)):
         h = heats[i].numpy()
         a = attns[i].numpy()
 
@@ -139,6 +139,62 @@ def maybe_save_attn_vs_heat_6heads(
     plt.savefig(os.path.join(mask_attn_dir, f"{tag}.png"), dpi=150)
     plt.close(fig)
 
+
+def attn_multihead_side_dilation_loss_cls_only(
+    cls_attn,            # (B,H,196)   already CLS->patches
+    masks,               # (B,1,224,224)
+    heads=(0,1,2,3),
+    dilate_every=2,
+    thr=0.1,
+    eps=0.1,
+):
+    device = cls_attn.device
+    B, H, P = cls_attn.shape  # P should be 196
+    assert P == 14 * 14
+
+    # ---- 14x14 base ----
+    m14 = F.avg_pool2d(masks.to(device).float(), 16, 16)   # (B,1,14,14)
+    base = (m14 > thr).float()                             # (B,1,14,14)
+
+    # ---- one-step 8-neighborhood dilation ----
+    ones33 = torch.ones(1, 1, 3, 3, device=device)
+    def dilate8(x):
+        return (F.conv2d((x > 0).float(), ones33, padding=1) > 0).float()
+
+    # ---- gaussian kernel precompute inside (simple) ----
+    # If you want even faster: precompute once globally and reuse.
+    k = 9
+    c = torch.arange(k, device=device) - k // 2
+    yy, xx = torch.meshgrid(c, c, indexing="ij")
+    sigma_y, sigma_x = 3.0, 1.0
+    ker = torch.exp(-(xx**2)/(2*sigma_x**2) - (yy**2)/(2*sigma_y**2))
+    ker = (ker / ker.max())[None, None]  # (1,1,k,k)
+
+    def blur01(mask14):
+        soft = F.conv2d(mask14.float(), ker, padding=k // 2)
+        soft = soft / soft.amax(dim=(-1, -2), keepdim=True).clamp_min(1e-6)
+        return soft
+
+    losses = []
+    cur = base
+    for idx, head_idx in enumerate(heads):
+        if idx != 0 and idx % dilate_every == 0:
+            cur = dilate8(cur)
+
+        soft = blur01(cur)                          # (B,1,14,14)
+        v = soft.flatten(2).squeeze(1)              # (B,196)
+
+        # target distribution with smoothing
+        target = v * (1.0 - eps) + eps / float(P)
+        target = target / target.sum(dim=-1, keepdim=True).clamp_min(1e-6)
+
+        # cls_attn already (B,H,196)
+        a = cls_attn[:, head_idx, :].clamp(1e-6, 1 - 1e-6)
+        a = a / a.sum(dim=-1, keepdim=True).clamp_min(1e-6)
+
+        losses.append(F.kl_div(a.log(), target, reduction="batchmean"))
+
+    return torch.stack(losses).mean()
 
 def attn_multihead_side_dilation_loss_softened_with_cls(
     attn_full,          # (B,H,N,N)
@@ -191,17 +247,18 @@ def attn_multihead_side_dilation_loss_softened_with_cls(
         if idx != 0 and idx % dilate_every == 0:
             cur = dilate8(cur)
 
-        soft = get_gaussian_blur(cur) * side                # (B,1,14,14)
+        # soft = get_gaussian_blur(cur) * side                # (B,1,14,14)
+        soft = get_gaussian_blur(cur)                 # (B,1,14,14)
         v = soft.flatten(2).squeeze(1)                      # (B,196)
 
         # ---- patch->patch target ----
-        heat = v[:, :, None] * v[:, None, :]                # (B,196,196)
-        heat = heat * (1 - eps) + 0.5 * eps
-        heat_probs = heat / heat.sum(dim=-1, keepdim=True).clamp_min(1e-6)
+        # heat = v[:, :, None] * v[:, None, :]                # (B,196,196)
+        # heat = heat * (1 - eps) + 0.5 * eps
+        # heat_probs = heat / heat.sum(dim=-1, keepdim=True).clamp_min(1e-6)
 
-        attn_pp = attn_full[:, head_idx, 1:, 1:].clamp(1e-6, 1 - 1e-6)
-        loss_pp = F.kl_div(attn_pp.log(), heat_probs, reduction="batchmean")
-        losses.append(loss_pp)
+        # attn_pp = attn_full[:, head_idx, 1:, 1:].clamp(1e-6, 1 - 1e-6)
+        # loss_pp = F.kl_div(attn_pp.log(), heat_probs, reduction="batchmean")
+        # losses.append(loss_pp)
 
         # ---- CLS -> patches (ALWAYS ON) ----
         num_patches = v.size(-1)
@@ -209,25 +266,26 @@ def attn_multihead_side_dilation_loss_softened_with_cls(
         target_cls = target_cls / target_cls.sum(dim=-1, keepdim=True).clamp_min(1e-6)
 
         cls_attn = attn_full[:, head_idx, 0, 1:].clamp(1e-6, 1 - 1e-6)
+        cls_attn = cls_attn / cls_attn.sum(dim=-1, keepdim=True)
         loss_cls = F.kl_div(cls_attn.log(), target_cls, reduction="batchmean")
 
         losses.append(loss_cls)        
 
-        if do_save:
-            # store ONLY batch element 0, and detach to avoid graph references
-            vis_heats.append(heat_probs[0].detach().cpu())
-            vis_attns.append(attn_pp[0].detach().cpu())
-            vis_heads.append(head_idx)
+        # if do_save:
+        #     # store ONLY batch element 0, and detach to avoid graph references
+        #     vis_heats.append(heat_probs[0].detach().cpu())
+        #     vis_attns.append(attn_pp[0].detach().cpu())
+        #     vis_heads.append(head_idx)
         
-    if do_save:
-        tag = f"{prefix}_e{epoch:03d}_s{step:05d}"
-        maybe_save_attn_vs_heat_6heads(
-            heats=vis_heats,
-            attns=vis_attns,
-            head_ids=vis_heads,
-            mask_attn_dir=mask_attn_dir,
-            tag=tag,
-        )
+    # if do_save:
+    #     tag = f"{prefix}_e{epoch:03d}_s{step:05d}"
+    #     maybe_save_attn_vs_heat_6heads(
+    #         heats=vis_heats,
+    #         attns=vis_attns,
+    #         head_ids=vis_heads,
+    #         mask_attn_dir=mask_attn_dir,
+    #         tag=tag,
+    #     )
 
     return torch.stack(losses).mean()
 
@@ -255,6 +313,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg,
     pbar = tqdm(loader, desc="Train", leave=False)
 
     for step, batch in enumerate(pbar, 1):
+        t0 = time.time()
         images = batch[0].to(device, non_blocking=True)      # (B,T,C,H,W)
         labels = batch[2].to(device, non_blocking=True)      # (B,)
         attn_mask = batch[3].to(device, non_blocking=True)   # (B,T)
@@ -263,7 +322,9 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg,
         optimizer.zero_grad(set_to_none=True)
 
         # forward
+        t1 = time.time()
         _, logits = model(images, attn_mask)                    # (B,num_classes)
+        t2 = time.time()
         cls_loss = criterion(logits, labels)
 
         loss = cls_loss
@@ -275,37 +336,54 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg,
             masks_flat = masks.view(B * T, 1, Hm, Wm)
 
             # pick only frames with non-empty masks
-            has_fg = (masks_flat.view(B * T, -1).sum(dim=1) > 0)
+            m14 = F.avg_pool2d(masks_flat.float(), 16, 16)        # (B*T,1,14,14)
+            has_fg = (m14.amax(dim=(-1, -2)).squeeze(1) > 0) 
             n_selected = int(has_fg.sum().item())
+            
 
             if n_selected > 0:
                 block_idx = cfg["use_masks_loss"]["block_index"]
-                attn_full = model.encoder.blocks[block_idx].attn.last_attn   # (B*T,H,N,N)
+                patch2patch = cfg["use_masks_loss"].get("patch_to_patch_loss", False)
 
-                attn_sel = attn_full[has_fg]
-                masks_sel = masks_flat[has_fg].float()
+                if patch2patch:
+                    attn_full = model.encoder.blocks[block_idx].attn.last_attn   # (B*T,H,N,N)
 
-                loss_attn = attn_multihead_side_dilation_loss_softened_with_cls(
-                    attn_full=attn_sel,
-                    masks=masks_sel,
-                    heads=cfg["use_masks_loss"]["heads"],
-                    eps=cfg["use_masks_loss"]["smoothing_eps"],
-                    mask_attn_dir=mask_attn_dir,
-                    debug_p=0.01,
-                    epoch=epoch,
-                    step=step,
-                    prefix="train",
-                )
+                    attn_sel = attn_full[has_fg]
+                    masks_sel = masks_flat[has_fg].float()
+
+                    loss_attn = attn_multihead_side_dilation_loss_softened_with_cls(
+                        attn_full=attn_sel,
+                        masks=masks_sel,
+                        heads=cfg["use_masks_loss"]["heads"],
+                        eps=cfg["use_masks_loss"]["smoothing_eps"],
+                        mask_attn_dir=mask_attn_dir,
+                        debug_p=0.01,
+                        epoch=epoch,
+                        step=step,
+                        prefix="train",
+                    )
+                else:
+                    cls_attn_all = model.encoder.blocks[block_idx].attn.last_attn_cls  # (B*T,H,196)
+                    cls_attn_sel = cls_attn_all[has_fg]
+                    masks_sel = masks_flat[has_fg].float()
+
+                    loss_attn = attn_multihead_side_dilation_loss_cls_only(
+                        cls_attn=cls_attn_sel,
+                        masks=masks_sel,
+                        heads=cfg["use_masks_loss"]["heads"],
+                        eps=cfg["use_masks_loss"]["smoothing_eps"],
+                    )
 
                 loss = loss + cfg["use_masks_loss"]["weight"] * loss_attn
 
                 total_loss_mask += loss_attn.item() * n_selected
                 total_selected += n_selected
-
+        t3 = time.time()
         # backward
         loss.backward()
         optimizer.step()
-
+        t4 = time.time()
+        print(f"load {t1-t0:.3f}s | fwd {t2-t1:.3f}s | loss {t3-t2:.3f}s | bwd+opt {t4-t3:.3f}s")
         # bookkeeping
         bs = labels.size(0)
         total_loss += loss.item() * bs
@@ -374,27 +452,44 @@ def validate_one_epoch(model, loader, criterion, device, cfg, epoch, mask_attn_d
             B, T, _, Hm, Wm = masks.shape
             masks_flat = masks.view(B * T, 1, Hm, Wm)
 
-            has_fg = (masks_flat.view(B * T, -1).sum(dim=1) > 0)
+            # same cheap 14x14 existence test as in train
+            m14 = F.avg_pool2d(masks_flat.float(), 16, 16)          # (B*T,1,14,14)
+            has_fg = (m14.amax(dim=(-1, -2)).squeeze(1) > 0)        # (B*T,)
             n_selected = int(has_fg.sum().item())
 
             if n_selected > 0:
                 block_idx = cfg["use_masks_loss"]["block_index"]
-                attn_full = model.encoder.blocks[block_idx].attn.last_attn
+                patch2patch = cfg["use_masks_loss"].get("patch_to_patch_loss", False)
 
-                attn_sel = attn_full[has_fg]
-                masks_sel = masks_flat[has_fg].float()
+                if patch2patch:
+                    # full attention matrix path (original behavior)
+                    attn_full = model.encoder.blocks[block_idx].attn.last_attn  # (B*T,H,N,N)
+                    attn_sel = attn_full[has_fg]
+                    masks_sel = masks_flat[has_fg].float()
 
-                loss_attn = attn_multihead_side_dilation_loss_softened_with_cls(
-                    attn_full=attn_sel,
-                    masks=masks_sel,
-                    heads=cfg["use_masks_loss"]["heads"],
-                    eps=cfg["use_masks_loss"]["smoothing_eps"],
-                    mask_attn_dir=mask_attn_dir,
-                    debug_p=0.0,   # usually don't save in val
-                    epoch=epoch,
-                    step=step,
-                    prefix="val",
-                )
+                    loss_attn = attn_multihead_side_dilation_loss_softened_with_cls(
+                        attn_full=attn_sel,
+                        masks=masks_sel,
+                        heads=cfg["use_masks_loss"]["heads"],
+                        eps=cfg["use_masks_loss"]["smoothing_eps"],
+                        mask_attn_dir=mask_attn_dir,
+                        debug_p=0.5,
+                        epoch=epoch,
+                        step=step,
+                        prefix="val",
+                    )
+                else:
+                    # fast CLS-only path
+                    cls_attn_all = model.encoder.blocks[block_idx].attn.last_attn_cls  # (B*T,H,196)
+                    cls_attn_sel = cls_attn_all[has_fg]
+                    masks_sel = masks_flat[has_fg].float()
+
+                    loss_attn = attn_multihead_side_dilation_loss_cls_only(
+                        cls_attn=cls_attn_sel,
+                        masks=masks_sel,
+                        heads=cfg["use_masks_loss"]["heads"],
+                        eps=cfg["use_masks_loss"]["smoothing_eps"],
+                    )
 
                 loss = loss + cfg["use_masks_loss"]["weight"] * loss_attn
 
@@ -434,22 +529,6 @@ def validate_one_epoch(model, loader, criterion, device, cfg, epoch, mask_attn_d
 # =========================
 
 def getDataLoaders(train_set, val_set, cfg):
-    # if cfg['equal_batches']:
-    #     per_batch = cfg['batch_size'] // cfg['num_classes']
-    #     batch_sampler = FixedMixStratifiedBatchSampler(
-    #         labels=train_set.labels, num_classes=cfg['num_classes'],
-    #         per_batch=per_batch, target=cfg['target_per_epoch'],
-    #         window_class=0, shuffle_within=True, seed=cfg['seed']
-    #     )
-    #     train_loader = DataLoader(
-    #         train_set,
-    #         batch_sampler=batch_sampler,  
-    #         collate_fn=collate_videos,
-    #         num_workers=cfg['num_workers'],
-    #         pin_memory=True,
-    #         drop_last=False,
-    #     )
-    # else:
     train_loader = DataLoader(
         train_set,
         batch_size=cfg["batch_size"],
@@ -518,7 +597,10 @@ def main():
     # get 5 cross fold information
     mask_paths_df = configure_mask_df(cfg)
     labels_csv_path = os.path.join(cfg["splits_dir"], 'data_patient_zone_with_labels.csv')
-    csv_file_path = os.path.join(cfg["splits_dir"], 'splits.csv')
+    if cfg['other_classes']:
+        csv_file_path = os.path.join(cfg["splits_dir"], 'splits_42.csv')
+    else:
+        csv_file_path = os.path.join(cfg["splits_dir"], 'splits.csv')
     csv_file = pd.read_csv(csv_file_path)
     labels_df = pd.read_csv(labels_csv_path)
 
@@ -551,7 +633,6 @@ def main():
 
         print('Train and Val set sizes', len(train_set), len(val_set))
         train_loader, val_loader = getDataLoaders(train_set, val_set, cfg)
-        state_dict_path= os.path.join(cfg['pretrained_model_folder'], f'fold_{fold}', 'best.pt')
         
         # model
         model  = DAE_Downstream(encoder_model_cfg=cfg["model_cfg"],
@@ -561,7 +642,8 @@ def main():
                                freeze_backbone=cfg["freeze_backbone"],
                                patch_agg=cfg["patch_aggregation"])
         if cfg['use_masks_loss'] is not None:
-            enable_attn_capture(model.encoder, cfg['use_masks_loss']['block_index'])
+            patch_to_patch = cfg['use_masks_loss'].get("patch_to_patch_loss", False)
+            enable_attn_capture(model.encoder, cfg['use_masks_loss']['block_index'], patch_to_patch)
         model.to(device)
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
@@ -589,7 +671,6 @@ def main():
         criterion = nn.CrossEntropyLoss(weight=class_weights_tensor, label_smoothing = cfg['label_smoothing'])
 
         val_criterion = nn.CrossEntropyLoss()
-        print(model)
         #  optimzer and scheduler
         bb_params = list(model.encoder.parameters())
         rest_params = [p for n, p in model.named_parameters()
@@ -632,10 +713,9 @@ def main():
             start_epoch = ckpt.get("epoch", 0)
             history = ckpt.get("history", history)
             best_f1 = max(best_f1, max(history.get("val_f1", [-float("inf")])))
-            print("LOADED MODEL AND ENABLEDE PARTIAL FINETUNING")
-            # if start_epoch >=  cfg['probing_epochs']:
-            #     print("INSIDE")
-                # model.enable_full_finetuning()
+            if start_epoch >=  cfg['probing_epochs']:
+                print("INSIDE")
+                model.enable_full_finetuning()
             resume_path = None
 
         for epoch in range(start_epoch + 1, cfg["epochs"] + 1):
@@ -699,16 +779,17 @@ def main():
             last_path, best_path = save_checkpoint(state, is_best, cfg["save_dir"],fold, exp_name,val_metrics,train_metrics,cfg["num_classes"], epoch_pass)
 
 
-            # if epoch == cfg['probing_epochs']:
-            #     model.enable_full_finetuning()
-            #     optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
-            #     # redefine scheduler 
-            #     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-            #         optimizer,
-            #         T_max=cfg["epochs"] - epoch,
-            #         eta_min=cfg["learning_rate"] * 0.1,
-            #     )
+            if epoch == cfg['probing_epochs']:
+                model.enable_full_finetuning()
+                optimizer.param_groups[0]["lr"] = cfg["backbone_learning_rate"]
+                # redefine scheduler 
+                scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                    optimizer,
+                    T_max=cfg["epochs"] - epoch,
+                    eta_min=cfg["learning_rate"] * 0.1,
+                )
 
+                print(f"Enabled finetunning for backbone:, Trainable params: {count_trainable_params(model)/1e6:.2f}M")
             
             
             # early stopping

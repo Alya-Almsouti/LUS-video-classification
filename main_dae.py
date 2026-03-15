@@ -65,15 +65,15 @@ def ensure_rgb(img):
 CFG: Dict[str, Any] = {
     "use_wandb": True,
     "project": "dae-pretraining", 
-
+    "use_imagenet_pretrained_weights" : True,
     # "resume" : "/home/alyaalmsouti/VideoWise/checkpoints/ynet_20251224_133255",
     # "resume_run_id":"9d9kav14",
     # data
     "videos_used":"all_masks", # everything, all_masks :only frames with masks, all_annotated_masks: only frames with annotated masks
-    # "mask_paths_csv":f'/home/alya.almsouti/.cache/kagglehub/mask_folder_paths.csv',
-    "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
-    # 'splits_dir': f'/home/alya.almsouti/.cache/kagglehub/splits.csv',
-    'splits_dir': f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv',
+    "mask_paths_csv":f'/home/alya.almsouti/.cache/kagglehub/mask_folder_paths_2.csv',
+    # "mask_paths_csv":f'{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv',
+    'splits_dir': f'/home/alya.almsouti/.cache/kagglehub/splits.csv',
+    # 'splits_dir': f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes/splits.csv',
     # "frames_root":f'',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "img_size": 224,
@@ -98,18 +98,22 @@ CFG: Dict[str, Any] = {
     # "batch_size": 2,
 
     # training
-    'use_masks_loss': None,
-    # "use_masks_loss": {
-    #     "weight": 1.0,
-    #     "heads": (0,1,2,3,4,5),
-    #     "block_index": 7,
-    #     "smoothing_eps": 0.1,
-    #     "soft_loss":True
-    # },
+    # 'use_masks_loss': None,
+    "use_masks_loss": {
+        "weight": 1.0,
+        "heads": [
+            0,
+            1,
+            2,
+        ],
+        "block_index": 11,
+        "smoothing_eps": 0.1,
+        "soft_loss": True
+    },
     "device": "cuda" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
     # "epochs": 1,
-    "learning_rate": 1e-4,
+    "learning_rate": 1e-5,
     "weight_decay": 0.05,
     "optimizer": "adamw",   # or "sgd" 
 
@@ -626,6 +630,8 @@ def train_one_fold(train_set_ids, val_set_ids, mask_paths_df, train_transforms, 
         decoder_embed_dim=cfg["model_cfg"]["decoder"]["embed_dim"],
         decoder_depth=cfg["model_cfg"]["decoder"]["depth"],
         decoder_num_heads=cfg["model_cfg"]["decoder"]["num_heads"],
+
+        pretrained=cfg['use_imagenet_pretrained_weights']
     )
     if cfg['use_masks_loss'] is not None:
         enable_attn_capture(model, cfg['use_masks_loss']['block_index'])
@@ -837,7 +843,7 @@ def fold_worker(gpu_id: int, fold_queue: mp.Queue, cfg: Dict[str, Any], run_name
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"dae_lungus_base{timestamp}"
+    run_name = f"dae_hmbd51_pretrained_block11{timestamp}"
 
     # print("REMEBER TO CHANGE RUN NAME")
     # run_name = f'dae_softened_block_7_with_cls_hmbd4{timestamp}'
@@ -931,7 +937,8 @@ def main_parallel():
 
     # one shared experiment name for all folds
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    exp_name = f"dae_lungus_base_{timestamp}"
+
+    exp_name = f"dae_hmd51_pretrained_block11_3heads{timestamp}"
     run_name = exp_name
     
 
