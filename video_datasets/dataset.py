@@ -23,14 +23,21 @@ label_map = {9:0, 32:1, 42:2, 43:3}
 # label_map = {0:0, 1:1, 2:2, 5:3}
 
 class GroupedVideoDataset(Dataset):
-    def __init__(self,root_dir, patients_list, labels_df, max_len, num_classes,transform=None, get_frames_chosen = False, masks = False, masks_df=None):
+    def __init__(self,root_dir, patients_list, labels_df, max_len, num_classes,transform=None,label_col=None, get_frames_chosen = False, masks = False, masks_df=None):
         self.patient_vid_ids_with_labels = []
-
         for row in labels_df.itertuples(index=False):
-            patient_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
-            # patient_id = row.setup
+            # patient_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
+            print("needs to be changed")
+            patient_id = row.Patient_Zone_ID
             if patient_id in patients_list:
-                id, label, frames_path = row.Patient_Zone_ID, row.label, row.frames_path
+
+                id, frames_path = row.Patient_Zone_ID, row.frames_path
+                if label_col  == 'severity_label':
+                    label = row.severity_label
+                elif label_col == 'covid_label':
+                    label = row.covid_label
+                else:
+                    label = row.label
                 # id, label, frames_path = row.setup, row.label, row.frames_path
                 # print("CHANGE THIS LINEEE!!!")
                 # label = label_map[label]
@@ -53,9 +60,9 @@ class GroupedVideoDataset(Dataset):
 
         patient_zone_id, label, frames_path = self.patient_vid_ids_with_labels[idx]
         patient_zone_id_splits =patient_zone_id.split("_")
-        frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
+        # frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
         # frames_folder = os.path.join(self.root_dir, frames_path.split('.')[0])
-        # frames_folder = frames_path
+        frames_folder = os.path.join(self.root_dir, frames_path)
         
         if self.masks:
             valid_masks_number = self.masks_df[self.masks_df['patient_zone_id'] == patient_zone_id]['mask_number'].tolist()
@@ -113,6 +120,7 @@ class GroupedVideoDataset(Dataset):
             center  = (n - 1) / 2
             sigma   = n / 4
             if self.max_len == 1:
+                center = int(center)
                 return [frame_paths[center]], center
             # Gaussian weights centered in the middle
             weights = np.exp(-0.5 * ((indices - center) / sigma) ** 2)
