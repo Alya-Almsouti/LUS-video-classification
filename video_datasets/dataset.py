@@ -27,7 +27,7 @@ class GroupedVideoDataset(Dataset):
         self.patient_vid_ids_with_labels = []
         for row in labels_df.itertuples(index=False):
             # patient_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
-            print("needs to be changed")
+            # print("needs to be changed")
             patient_id = row.Patient_Zone_ID
             if patient_id in patients_list:
 
