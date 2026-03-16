@@ -70,7 +70,8 @@ CFG = {
     # "resume" : f"{save_dir}/multitask_withmaskloss_20260225_093807",
     # "resume_run_id":"oxm8j15o",
 
-    "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
+    "splits_dir":f'{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy/',
+    # "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
     "frames_root":f'{dataset_root_dir}Lung_Database_Frames',
     "mask_paths_csv_path": f"{dataset_root_dir}masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv",
     # "splits_dir":f'/home/alya.almsouti/.cache/kagglehub/',
@@ -79,7 +80,7 @@ CFG = {
     "model_cfg":{"use_imagenet_pretrained_weights":True,"encoder":{"patch_size": 16,"embed_dim":384, "depth":12, "num_heads":6, "mlp_ratio": 4.0}, "decoder":{"embed_dim":384, "depth":8, "num_heads":6}},
     "n_splits" : 5,
     "img_size": 224,
-    "num_classes":4,
+    "num_classes":2,
     "max_len" : 150,
     "batch_size": 1,
     "seg_loss_weight": 0,

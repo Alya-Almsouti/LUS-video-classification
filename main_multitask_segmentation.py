@@ -60,7 +60,6 @@ CFG: Dict[str, Any] = {
 
     "encoder":"resnet18",
     "video_aggregator": "transformer",
-    "with_decoder_branch" : True,
     # "resume" : f"{save_dir}/multitask_segmentation_3_resnet18_transformer",
     # "resume_run_id":"8nh4ngdr",
 
@@ -72,7 +71,7 @@ CFG: Dict[str, Any] = {
     "num_classes":4,
     "max_len" : 150,
     "batch_size": 2,
-    "seg_loss_weight": 0,
+    "seg_loss_weight": 3,
     # training
     "device": "cuda:0" if torch.cuda.is_available() else "cpu",
     "epochs": 100,
@@ -92,8 +91,8 @@ CFG: Dict[str, Any] = {
 
     "embedding_dim": 512,
     "save_dir": save_dir,
-
-    "pretrained_model_folder": "/data/alyaalmsouti/checkpoints/unet_new_20260211_091530"
+    "pretrained_model_folder":None
+    # "pretrained_model_folder": "/data/alyaalmsouti/checkpoints/unet_new_20260211_091530"
 }
 
 
@@ -237,99 +236,7 @@ def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, cfg)
 
     return to_return_dict
 
-# def train_one_epoch_frames(model, loader_frames, loader_videos, criterion, optimizer, scheduler, device, cfg):
-#     model.train()
-#     total_loss = 0.0
-#     total_samples = 0
 
-#     all_preds, all_labels = [], []
-
-#     pbar = tqdm(loader_frames, desc="Train", leave=False)
-
-#     for step, batch in enumerate(pbar, 1):
-#         images = batch[0].to(device, non_blocking=True)
-#         labels = batch[1].to(device, non_blocking=True)
-
-#         assert torch.isfinite(images).all(), "NaN/Inf in images"
-#         assert labels.dtype == torch.long
-#         assert 0 <= labels.min() and labels.max() < cfg["num_classes"]
-
-#         optimizer.zero_grad(set_to_none=True)
-
-#         logits = model(images)
-#         loss = criterion(logits, labels)
-
-#         if not torch.isfinite(loss):
-#             print("Non-finite loss! Check class weights and logits distribution.")
-#             raise SystemExit
-        
-#         # backwards
-#         loss.backward()
-#         optimizer.step()
-
-#          # bookkeeping
-#         bs = labels.size(0)
-#         total_loss += loss.item() * bs
-#         total_samples += bs
-
-#         if step % cfg["print_every"] == 0:
-#             pbar.set_postfix({
-#                 "loss": f"{total_loss/total_samples:.4f}",
-#                 "lr": f"{optimizer.param_groups[0]['lr']:.2e}",
-#             })
-
-#     if scheduler is not None:
-#         scheduler.step()
-
-#     pbar = tqdm(loader_videos, desc="Train", leave=False)
-#     with torch.no_grad():
-#         for step, batch in enumerate(pbar, 1):
-#             images = batch[0].to(device, non_blocking=True)
-#             labels = batch[2].to(device, non_blocking=True)
-#             attn_mask = batch[3].to(device, non_blocking=True) # (B, T) 1=valid, 0=pad
-
-#             B, T, C, H, W = images.shape
-#             images = images.view(B*T, C, H, W)
-#             # frame-level logits
-#             frame_logits = model(images)                        # (B*T, num_classes)
-#             frame_logits = frame_logits.view(B, T, -1)          # (B, T, num_classes)
-
-#             # frame predictions
-#             frame_preds = frame_logits.argmax(dim=-1)           # (B, T)
-
-#             # majority vote per video (ignoring padded frames)
-#             # Set padded positions to an invalid class index (e.g., -1)
-#             frame_preds_masked = frame_preds.masked_fill(attn_mask == 0, -1)  # (B, T)
-
-#             video_preds = []
-#             for b in range(B):
-#                 valid = frame_preds_masked[b]
-#                 valid = valid[valid != -1]          # keep only real frames
-#                 video_preds.append(torch.mode(valid).values)
-
-#             video_preds = torch.stack(video_preds) 
-
-#             all_preds.extend(video_preds.detach().cpu().tolist())
-#             all_labels.extend(labels.detach().cpu().tolist())
-
-#     indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
-#     print('[IN TRAIN] unique predictions: ', np.unique(np.array(all_preds)))
-#     print('[IN TRAIN] predictions: ',[all_preds[i] for i in indices])
-#     print('[IN TRAIN] labels: ',[all_labels[i] for i in indices])
-
-#     epoch_loss = total_loss / max(1, total_samples)
-#     m = _metrics_from_preds(all_labels, all_preds, cfg)
-
-#     return {
-#         "loss": epoch_loss,
-#         "balanced_acc": m["balanced_acc"],
-#         "f1_macro": m["f1_macro"],
-#         "f1_weighted": m["f1_weighted"],
-#         "confusion_matrix": m["confusion_matrix"],
-#         "confusion_matrix_norm" : m["confusion_matrix_norm"]
-#     }
-
-# HERE!
 @torch.no_grad()
 def validate_one_epoch(model, loader, criterion, device, cfg):
     use_segmentation = cfg["seg_loss_weight"] > 0
@@ -395,93 +302,12 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
 
     return to_return_dict
 
-# @torch.no_grad()
-# def validate_one_epoch_frames(model, loader_frames,loader_videos, criterion, device, cfg):
-#     model.eval()
-#     total_loss = 0.0
-#     total_samples = 0
-
-#     all_preds, all_labels = [], []
-
-#     pbar = tqdm(loader_frames, desc="Val", leave=False)
-#     for batch in pbar:
-#         images = batch[0].to(device, non_blocking=True)
-#         labels = batch[1].to(device, non_blocking=True)
-
-#         logits = model(images)
-#         loss = criterion(logits, labels)
-
-#         bs = labels.size(0)
-#         total_loss += loss.item() * bs
-#         total_samples += bs
-#     epoch_loss = total_loss / max(1, total_samples)
-
-#     pbar = tqdm(loader_videos, desc="Val", leave=False)
-#     for step, batch in enumerate(pbar, 1):
-#         images = batch[0].to(device, non_blocking=True)
-#         labels = batch[2].to(device, non_blocking=True)
-#         attn_mask = batch[3].to(device, non_blocking=True) # (B, T) 1=valid, 0=pad
-
-#         B, T, C, H, W = images.shape
-#         images = images.view(B*T, C, H, W)
-#         # frame-level logits
-#         frame_logits = model(images)                        # (B*T, num_classes)
-#         frame_logits = frame_logits.view(B, T, -1)          # (B, T, num_classes)
-
-#         # frame predictions
-#         frame_preds = frame_logits.argmax(dim=-1)           # (B, T)
-
-#         # majority vote per video (ignoring padded frames)
-#         # Set padded positions to an invalid class index (e.g., -1)
-#         frame_preds_masked = frame_preds.masked_fill(attn_mask == 0, -1)  # (B, T)
-
-#         video_preds = []
-#         for b in range(B):
-#             valid = frame_preds_masked[b]
-#             valid = valid[valid != -1]          # keep only real frames
-#             video_preds.append(torch.mode(valid).values)
-
-#         video_preds = torch.stack(video_preds) 
-
-#         all_preds.extend(video_preds.detach().cpu().tolist())
-#         all_labels.extend(labels.detach().cpu().tolist())
-
-#     indices = random.sample(range(len(all_preds)), min(50, len(all_preds)))
-#     print('[IN VAL] unique predictions: ', np.unique(np.array(all_preds)))
-#     print('[IN VAL] predictions: ', [all_preds[i] for i in indices])
-#     print('[IN VAL] labels: ', [all_labels[i] for i in indices])
-
-#     m = _metrics_from_preds(all_labels, all_preds, cfg)
-#     return {
-#         "loss": epoch_loss,
-#         "balanced_acc": m["balanced_acc"],
-#         "f1_macro": m["f1_macro"],
-#         "f1_weighted": m["f1_weighted"],
-#         "confusion_matrix": m["confusion_matrix"],
-#         "confusion_matrix_norm" : m["confusion_matrix_norm"]
-#     }
-
+#
 # =========================
 # Helpers
 # =========================
 
 def getDataLoaders(train_set, val_set, cfg):
-    # if cfg['equal_batches']:
-    #     per_batch = cfg['batch_size'] // cfg['num_classes']
-    #     batch_sampler = FixedMixStratifiedBatchSampler(
-    #         labels=train_set.labels, num_classes=cfg['num_classes'],
-    #         per_batch=per_batch, target=cfg['target_per_epoch'],
-    #         window_class=0, shuffle_within=True, seed=cfg['seed']
-    #     )
-    #     train_loader = DataLoader(
-    #         train_set,
-    #         batch_sampler=batch_sampler,  
-    #         collate_fn=collate_videos,
-    #         num_workers=cfg['num_workers'],
-    #         pin_memory=True,
-    #         drop_last=False,
-    #     )
-    # else:
     train_loader = DataLoader(
         train_set,
         batch_size=cfg["batch_size"],
@@ -510,7 +336,7 @@ def getDataLoaders(train_set, val_set, cfg):
 def main():
     cfg = CFG
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"multitask_segmentation_{cfg['seg_loss_weight']}_{cfg['encoder']}_{cfg['video_aggregator']}"
+    run_name = f"multitask_segmentation_{cfg['seg_loss_weight']}_{cfg['encoder']}_{cfg['video_aggregator']}_2"
     resume_path = cfg.get("resume")
     if resume_path:
         run_name = cfg["resume"].split('/')[-1]
@@ -575,8 +401,8 @@ def main():
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
     
-        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms, masks=True, masks_df=mask_paths_df)
-        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],transform=val_transforms,masks=True, masks_df=mask_paths_df)
+        train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms, masks=(cfg['seg_loss_weight'] >0), masks_df=mask_paths_df)
+        val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],transform=val_transforms,masks=(cfg['seg_loss_weight'] >0), masks_df=mask_paths_df)
 
         if cfg['video_aggregator'] == 'majority_vote':
             train_set_frames = FrameDataset(cfg["frames_root"],train_set_ids,labels_df, transform=train_transforms)
@@ -601,10 +427,14 @@ def main():
 
         print('Train and Val set sizes', len(train_set), len(val_set))
         train_loader, val_loader = getDataLoaders(train_set, val_set, cfg)
-        state_dict_path= os.path.join(cfg['pretrained_model_folder'], f'fold_{fold}', 'best.pt')
+        state_dict_path = None
+        if cfg['pretrained_model_folder'] is not None:
+            print(f"Using pretrained model folder: {cfg['pretrained_model_folder']}")
+            state_dict_path= os.path.join(cfg['pretrained_model_folder'], f'fold_{fold}', 'best.pt')
         
         # model
         model = YNetVideoModelNew(encoder_name=cfg['encoder'],video_aggregator=cfg['video_aggregator'],embedding_dim=cfg['embedding_dim'], num_classes = cfg['num_classes'], state_dict_path = state_dict_path, use_masks=(cfg['seg_loss_weight'] >0))
+
         model.to(device)
         print(f"Trainable params: {count_trainable_params(model)/1e6:.2f}M")
 
@@ -639,7 +469,7 @@ def main():
         #  optimzer and scheduler
         bb_params = list(model.encoder.parameters())
         rest_params = [p for n, p in model.named_parameters()
-                       if not n.startswith("encoder")]
+                       if not n.startswith("encoder") and not n.startswith("seg_model.encoder")]
         
         backbone_lr_init = 0.0
         optimizer = optim.AdamW(
@@ -729,11 +559,8 @@ def main():
             else:
                 epochs_no_improve += 1
 
-            # print("REMOVED SAVING 1, 5, 10, 30 epochs")
             epoch_pass = None
 
-            # if HPC == 'True' and epoch in [1, 5, 10, 30]:
-            #     epoch_pass = epoch
             # save checkpoints
             state = {
                 "epoch": epoch,
