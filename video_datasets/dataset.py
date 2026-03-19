@@ -53,6 +53,7 @@ class GroupedVideoDataset(Dataset):
 
         patient_zone_id, label, frames_path = self.patient_vid_ids_with_labels[idx]
         patient_zone_id_splits =patient_zone_id.split("_")
+
         frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
         # frames_folder = os.path.join(self.root_dir, frames_path.split('.')[0])
         # frames_folder = frames_path

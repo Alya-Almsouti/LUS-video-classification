@@ -67,8 +67,9 @@ CFG = {
         "patch_to_patch_loss":False, #not implemented
         "with_side":False # not implemented
     },
-    # "resume" : f"{save_dir}/multitask_withmaskloss_20260225_093807",
-    # "resume_run_id":"oxm8j15o",
+
+    # "resume" : f"{save_dir}/multitask_withmaskloss_20260313_170223",
+    # "resume_run_id":"none",
 
     "splits_dir":f'{dataset_root_dir}healthy_vs_blines_no_healthy_from_unhealthy/',
     # "splits_dir":f'{dataset_root_dir}removed_healthy_from_unhealthy_new/5_fold/4_Classes',
@@ -613,7 +614,9 @@ def main():
         ckpt = torch.load(ckpt_path, map_location=device,weights_only=True)
         cfg_old = ckpt.get("cfg", cfg)
         cfg = {**cfg_old, "resume_run_id": cfg["resume_run_id"]}
-
+        cfg['frames_root'] = cfg['frames_root'].replace('home', 'data')
+        cfg['mask_paths_csv_path'] = cfg['mask_paths_csv_path'].replace('home', 'data')
+        cfg['splits_dir'] = cfg['splits_dir'].replace('home', 'data')
         print(f"Resuming from: {resume_path} fold: {start_fold} with runname: {run_name} and resume_run id: {cfg['resume_run_id']}" )
 
     config_path = os.path.join(cfg["save_dir"], exp_name, "config.json")
@@ -623,10 +626,12 @@ def main():
     print(f"Config saved to {config_path}")
 
     best_val_metrics, corresponding_train_metrics = {}, {}
+    start_fold = 2
+    print(f"Starting training from fold {start_fold} out of {cfg['n_splits']} folds.")
     for fold in range(start_fold, cfg["n_splits"]):
         train_set_ids = csv_file[csv_file['split'] != fold]['Patient_ID'].tolist()
         val_set_ids = csv_file[csv_file['split'] == fold]['Patient_ID'].tolist()
-    
+        
         train_set = GroupedVideoDataset(cfg["frames_root"],train_set_ids,labels_df,cfg["max_len"],cfg['num_classes'], transform=train_transforms, masks=True, masks_df=mask_paths_df)
         val_set = GroupedVideoDataset(cfg["frames_root"],val_set_ids,labels_df,cfg["max_len"],cfg['num_classes'],transform=val_transforms,masks=True, masks_df=mask_paths_df)
 
