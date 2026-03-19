@@ -188,35 +188,15 @@ def validate_one_epoch(model, loader, criterion, device, cfg):
 
 # ---- data loading ----
 def build_loaders(train_set, val_set, cfg):
-    if cfg["equal_batches"]:
-        per_batch = cfg["batch_size"] // cfg["num_classes"]
-        batch_sampler = FixedMixStratifiedBatchSampler(
-            labels=train_set.labels,
-            num_classes=cfg["num_classes"],
-            per_batch=per_batch,
-            target=cfg["target_per_epoch"],
-            window_class=0,
-            shuffle_within=True,
-            seed=cfg["seed"],
-        )
-        train_loader = DataLoader(
-            train_set,
-            batch_sampler=batch_sampler,
-            collate_fn=collate_videos,
-            num_workers=cfg["num_workers"],
-            pin_memory=True,
-            drop_last=False,
-        )
-    else:
-        train_loader = DataLoader(
-            train_set,
-            batch_size=cfg["batch_size"],
-            shuffle=True,
-            collate_fn=collate_videos,
-            num_workers=cfg["num_workers"],
-            pin_memory=True,
-            drop_last=False,
-        )
+    train_loader = DataLoader(
+        train_set,
+        batch_size=cfg["batch_size"],
+        shuffle=True,
+        collate_fn=collate_videos,
+        num_workers=cfg["num_workers"],
+        pin_memory=True,
+        drop_last=False,
+    )
 
     val_loader = DataLoader(
         val_set,

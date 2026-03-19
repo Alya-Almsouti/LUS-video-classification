@@ -59,7 +59,8 @@ def set_mode_trainable(model: DAE_Downstream, mode: str):
       - head_only: train only classifier (+norm if exists)
       - agg_only: freeze encoder, train aggregator-related modules + classifier
     """
-    if mode == 'none':
+
+    if mode == 'none' or mode == 'full':
         for p in model.parameters():
             p.requires_grad = True
         print('keep everything trainable')
@@ -213,6 +214,16 @@ def train_one_fold(
         set_mode_trainable(model, "head_only")
     else:
         set_mode_trainable(model, mode)
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total = sum(p.numel() for p in model.parameters())
+    print(f"trainable params: {trainable/1e6:.2f}M / total {total/1e6:.2f}M")
+
+    # def count_trainable(m):
+    #     return sum(p.numel() for p in m.parameters() if p.requires_grad)
+    # for i, blk in enumerate(model.encoder.blocks):
+    #     t = count_trainable(blk)
+    #     if t > 0:
+    #         print("trainable block", i, "params:", t)
 
     opt = make_optimizer()
 
@@ -341,7 +352,7 @@ def main():
     ap.add_argument("--frame_root_dir", type=str, default="/l/users/alya.almsouti/COVID-BLUES")
     ap.add_argument("--task", type=str, choices=["severity", "covid"], required=True)
 
-    ap.add_argument("--mode", type=str, choices=["none","head_only", "agg_only", "encoder_last4"], required=True)
+    ap.add_argument("--mode", type=str, choices=["none","head_only", "agg_only", "encoder_last4", "full"], required=True)
     # multitask_withmaskloss_20260227_115255
     ap.add_argument("--exp_dir", type=str, required=True, help="best.pt from previous run that includes cfg/config")
     ap.add_argument("--out_dir", type=str, default="/l/users/alya.almsouti/finetune_runs")
@@ -352,7 +363,7 @@ def main():
     ap.add_argument("--num_workers", type=int, default=2)
 
     ap.add_argument("--epochs", type=int, default=50)
-    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--lr", type=float, default=1e-5)
     ap.add_argument("--weight_decay", type=float, default=0.01)
 
     ap.add_argument("--device", type=str, default="cuda:0")
@@ -417,7 +428,7 @@ def main():
 
     # experiment root
     probed = "_with_probing" if args.probe_epochs > 0 else ""
-    exp_root = Path(args.out_dir) / args.task / f"{args.mode}{probed}"
+    exp_root = Path(args.out_dir) / args.task / f"{args.mode}{probed}_lr{args.lr}"
     exp_root.mkdir(parents=True, exist_ok=True)
 
     # init wandb once (log per-fold + aggregate)
@@ -472,19 +483,6 @@ def main():
         # Model
         model, pretrained_cfg = build_model_from_ckpt(args.exp_dir, fold, device, num_classes_new=num_classes, mode=args.mode)
  
-
-        trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
-        total = sum(p.numel() for p in model.parameters())
-        print(f"trainable params: {trainable/1e6:.2f}M / total {total/1e6:.2f}M")
-
-        def count_trainable(m):
-            return sum(p.numel() for p in m.parameters() if p.requires_grad)
-
-        print("trainable total:", count_trainable(model))
-        for i, blk in enumerate(model.encoder.blocks):
-            t = count_trainable(blk)
-            if t > 0:
-                print("trainable block", i, "params:", t)
 
         # Fold output dir
         fold_dir = exp_root / f"fold_{fold}"

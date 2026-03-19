@@ -16,7 +16,7 @@ class DAE_Downstream(nn.Module):
         self.patch_agg = patch_agg
         
         self.video_aggregator = video_aggregator
-
+        use_imagenet_pretrained_weights = encoder_model_cfg.get('use_imagenet_pretrained_weights', False)
         self.encoder = VisionTransformerAutoencoder(
             img_size=img_size,
             patch_size=encoder_model_cfg["encoder"]["patch_size"],
@@ -28,7 +28,7 @@ class DAE_Downstream(nn.Module):
             decoder_depth=encoder_model_cfg["decoder"]["depth"],
             decoder_num_heads=encoder_model_cfg["decoder"]["num_heads"],
             with_decoder=False,
-            pretrained=encoder_model_cfg['use_imagenet_pretrained_weights'],
+            pretrained=use_imagenet_pretrained_weights,
             state_dict_path=state_dict_path
         )
         c_enc = encoder_model_cfg['encoder']['embed_dim']
