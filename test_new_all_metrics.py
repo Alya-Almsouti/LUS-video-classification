@@ -338,7 +338,7 @@ def main():
                     ckpt_path = load_checkpoint(model, args.exp_dir, fold, args.ckpt, device)
                     print("loaded:", ckpt_path)
                     maj_vote = False
-                    if args.mode == 'baseline' and cfg['video_aggregator'] == 'majority_vote':
+                    if args.model == 'baseline' and cfg['video_aggregator'] == 'majority_vote':
                         maj_vote = True
                     print('maj_vote', maj_vote)
                     y, p_ = run_val_baseline_or_downstream(model, val_loader, device,maj_vote)
