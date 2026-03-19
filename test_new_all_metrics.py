@@ -76,7 +76,7 @@ def load_model(args, cfg, fold, device):
         if os.path.exists(config_path):
             pcfg = load_json(config_path)
             model_cfg = pcfg.get("model_cfg", model_cfg)
-    else:
+    elif 'model_cfg' in cfg:
         model_cfg = cfg['model_cfg']
 
     pretrained_model_state_path = None
@@ -99,7 +99,7 @@ def load_model(args, cfg, fold, device):
         num_classes=cfg["num_classes"],
         backbone=cfg["backbone"],
         video_aggregator=cfg["video_aggregator"],
-        hierarchical=cfg.get("hierarchical", False),
+        hierarchical=cfg.get("hierarchical", None),
     ).to(device)
 
 def load_checkpoint(model, exp_dir, fold, which, device):
@@ -128,33 +128,49 @@ def predict_binary(model, batch, device):
     return logits.argmax(dim=1).cpu().numpy()  # (B,)
 
 @torch.no_grad()
-def run_val_baseline_or_downstream(model, loader, device):
+def run_val_baseline_or_downstream(model, loader, device, maj_vote=False):
     y_all, p_all = [], []
     for batch in tqdm(loader, desc="val", leave=False):
         images = batch[0].to(device, non_blocking=True)
         labels = batch[2].to(device, non_blocking=True).long()
         attn_masks = batch[3].to(device, non_blocking=True)
+        if maj_vote:
+            B, T, C, H, W = images.shape
+            images = images.view(B*T, C, H, W)
+            frame_logits = model(images)                        # (B*T, num_classes)
+            frame_logits = frame_logits.view(B, T, -1)           # (B, T, num_classes)
+            frame_preds = frame_logits.argmax(dim=-1) 
+            frame_preds_masked = frame_preds.masked_fill(attn_masks == 0, -1)
+            video_preds = []
+            for b in range(B):
+                valid = frame_preds_masked[b]
+                valid = valid[valid != -1]          # keep only real frames
+                video_preds.append(torch.mode(valid).values)
 
-        logits = model(images, attn_masks)
-        two_representations = False
-        if isinstance(logits, tuple):
-            if logits[0] is not None:
-                two_representations = True
-            else:
-                logits = logits[1]
-        if two_representations:
-            pred_binary = logits[0].argmax(dim=1)   # 0 or 1
-            pred_subtype = logits[1].argmax(dim=1) # 0,1,2
-            preds = torch.where(
-                pred_binary == 0,
-                torch.zeros_like(pred_binary),  # healthy -> 0
-                pred_subtype + 1                # unhealthy -> 1,2,3
-            )
+            video_preds = torch.stack(video_preds) 
+            p_all.append(video_preds.cpu().numpy())
         else:
-            preds = logits.argmax(dim=1)
+            logits = model(images, attn_masks)
+            two_representations = False
+            if isinstance(logits, tuple):
+                if logits[0] is not None:
+                    two_representations = True
+                else:
+                    logits = logits[1]
+            if two_representations:
+                pred_binary = logits[0].argmax(dim=1)   # 0 or 1
+                pred_subtype = logits[1].argmax(dim=1) # 0,1,2
+                preds = torch.where(
+                    pred_binary == 0,
+                    torch.zeros_like(pred_binary),  # healthy -> 0
+                    pred_subtype + 1                # unhealthy -> 1,2,3
+                )
+            else:
+                preds = logits.argmax(dim=1)
+            p_all.append(preds.cpu().numpy())
 
         y_all.append(labels.cpu().numpy())
-        p_all.append(preds.cpu().numpy())
+        
 
     return np.concatenate(y_all), np.concatenate(p_all)
 
@@ -267,22 +283,16 @@ def mean_reports_across_folds(fold_reports, labels):
 # ---------------- main ----------------
 
 def main():
-    exp_dirs = ['baselines_vit_small_transformer_hierarchical_1_1',
-                'baselines_vit_small_transformer_hierarchical_2_1',
-                'baselines_vit_small_weighted_pooling_2', 
-                'baselines_usfm_weighted_pooling',
-                'baselines_usfm_transformer',
-                'baselines_usfm_mean_pooling',
-                'baselines_hico_weighted_pooling',
-                'baselines_hico_mean_pooling',
-                'baselines_hico_transformer',]
-    exp_dirs = ['multitask_withmaskloss_20260227_120153',]
+    exp_dirs = ['baselines_hico_majority_vote',
+                'baselines_usfm_majority_vote',
+                'baselines_vit_small_majority_vote_2', ]
+
     for expdir in exp_dirs:
         # try:
             p = argparse.ArgumentParser()
             p.add_argument("--exp_dir", required=False, help="experiment dir (has config.json + fold_* dirs)")
             p.add_argument("--ckpt", choices=["best", "last"], default="best")
-            p.add_argument("--model", choices=["baseline", "downstream", "hierarchical"], default="downstream")
+            p.add_argument("--model", choices=["baseline", "downstream", "hierarchical"], default="baseline")
             p.add_argument("--folds", type=int, default=5, help="number of folds to run (default=5)")
             p.add_argument("--out_dir", default=None, help="where to save results (default: <exp_dir>/eval_5fold)")
 
@@ -327,7 +337,11 @@ def main():
                     model = load_model(args, cfg, fold, device)
                     ckpt_path = load_checkpoint(model, args.exp_dir, fold, args.ckpt, device)
                     print("loaded:", ckpt_path)
-                    y, p_ = run_val_baseline_or_downstream(model, val_loader, device)
+                    maj_vote = False
+                    if args.mode == 'baseline' and cfg['video_aggregator'] == 'majority_vote':
+                        maj_vote = True
+                    print('maj_vote', maj_vote)
+                    y, p_ = run_val_baseline_or_downstream(model, val_loader, device,maj_vote)
 
                 rep = metrics_from_y_p(y, p_, labels)
                 fold_reports.append(rep)
