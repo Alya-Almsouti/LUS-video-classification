@@ -76,6 +76,8 @@ def load_model(args, cfg, fold, device):
         if os.path.exists(config_path):
             pcfg = load_json(config_path)
             model_cfg = pcfg.get("model_cfg", model_cfg)
+    elif 'model_cfg' in cfg:
+        model_cfg = cfg['model_cfg']
 
     pretrained_model_state_path = None
     if cfg.get("pretrained_model_path"):
@@ -97,7 +99,7 @@ def load_model(args, cfg, fold, device):
         num_classes=cfg["num_classes"],
         backbone=cfg["backbone"],
         video_aggregator=cfg["video_aggregator"],
-        hierarchical=cfg.get("hierarchical", False),
+        hierarchical=cfg.get("hierarchical", None),
     ).to(device)
 
 def load_checkpoint(model, exp_dir, fold, which, device):
@@ -126,33 +128,49 @@ def predict_binary(model, batch, device):
     return logits.argmax(dim=1).cpu().numpy()  # (B,)
 
 @torch.no_grad()
-def run_val_baseline_or_downstream(model, loader, device):
+def run_val_baseline_or_downstream(model, loader, device, maj_vote=False):
     y_all, p_all = [], []
     for batch in tqdm(loader, desc="val", leave=False):
         images = batch[0].to(device, non_blocking=True)
         labels = batch[2].to(device, non_blocking=True).long()
         attn_masks = batch[3].to(device, non_blocking=True)
+        if maj_vote:
+            B, T, C, H, W = images.shape
+            images = images.view(B*T, C, H, W)
+            frame_logits = model(images)                        # (B*T, num_classes)
+            frame_logits = frame_logits.view(B, T, -1)           # (B, T, num_classes)
+            frame_preds = frame_logits.argmax(dim=-1) 
+            frame_preds_masked = frame_preds.masked_fill(attn_masks == 0, -1)
+            video_preds = []
+            for b in range(B):
+                valid = frame_preds_masked[b]
+                valid = valid[valid != -1]          # keep only real frames
+                video_preds.append(torch.mode(valid).values)
 
-        logits = model(images, attn_masks)
-        two_representations = False
-        if isinstance(logits, tuple):
-            if logits[0].shape[-1] == 2:
-                two_representations = True
-            else:
-                logits = logits[1]
-        if two_representations:
-            pred_binary = logits[0].argmax(dim=1)   # 0 or 1
-            pred_subtype = logits[1].argmax(dim=1) # 0,1,2
-            preds = torch.where(
-                pred_binary == 0,
-                torch.zeros_like(pred_binary),  # healthy -> 0
-                pred_subtype + 1                # unhealthy -> 1,2,3
-            )
+            video_preds = torch.stack(video_preds) 
+            p_all.append(video_preds.cpu().numpy())
         else:
-            preds = logits.argmax(dim=1)
+            logits = model(images, attn_masks)
+            two_representations = False
+            if isinstance(logits, tuple):
+                if logits[0] is not None:
+                    two_representations = True
+                else:
+                    logits = logits[1]
+            if two_representations:
+                pred_binary = logits[0].argmax(dim=1)   # 0 or 1
+                pred_subtype = logits[1].argmax(dim=1) # 0,1,2
+                preds = torch.where(
+                    pred_binary == 0,
+                    torch.zeros_like(pred_binary),  # healthy -> 0
+                    pred_subtype + 1                # unhealthy -> 1,2,3
+                )
+            else:
+                preds = logits.argmax(dim=1)
+            p_all.append(preds.cpu().numpy())
 
         y_all.append(labels.cpu().numpy())
-        p_all.append(preds.cpu().numpy())
+        
 
     return np.concatenate(y_all), np.concatenate(p_all)
 
@@ -189,20 +207,15 @@ def run_val_hierarchical(models, loader, device):
 def metrics_from_y_p(y, p, labels):
     cm = confusion_matrix(y, p, labels=labels)
 
-    per_cls = precision_recall_fscore_support(y, p, labels=labels, average=None, zero_division=0)
-    # per_cls -> (precision, recall, f1, support)
-    precision, recall, f1, support = per_cls
-    macro_f1 = f1_score(y, p, average="macro")
-
-    report_dict = classification_report(
-        y, p, labels=labels,
-        target_names=[f"class_{i}" for i in labels],
-        output_dict=True,
-        zero_division=0,
+    precision, recall, f1, support = precision_recall_fscore_support(
+        y, p, labels=labels, average=None, zero_division=0
     )
+    macro_f1 = f1_score(y, p, average="macro")
+    weighted_f1 = f1_score(y, p, average="weighted")
 
     out = {
         "macro_f1": float(macro_f1),
+        "weighted_f1": float(weighted_f1),
         "per_class": {
             str(int(lbl)): {
                 "precision": float(precision[i]),
@@ -213,10 +226,46 @@ def metrics_from_y_p(y, p, labels):
             for i, lbl in enumerate(labels)
         },
         "cm": cm,
-        "report_dict": report_dict,
         "support_total": int(cm.sum()),
     }
     return out
+
+
+def summarize_across_folds(fold_reports, labels):
+    summary = {
+        "macro_f1": {
+            "mean": float(np.mean([r["macro_f1"] for r in fold_reports])),
+            "std": float(np.std([r["macro_f1"] for r in fold_reports])),
+        },
+        "weighted_f1": {
+            "mean": float(np.mean([r["weighted_f1"] for r in fold_reports])),
+            "std": float(np.std([r["weighted_f1"] for r in fold_reports])),
+        },
+        "per_class": {}
+    }
+
+    for lbl in labels:
+        key = str(int(lbl))
+        summary["per_class"][key] = {
+            "precision": {
+                "mean": float(np.mean([r["per_class"][key]["precision"] for r in fold_reports])),
+                "std": float(np.std([r["per_class"][key]["precision"] for r in fold_reports])),
+            },
+            "recall": {
+                "mean": float(np.mean([r["per_class"][key]["recall"] for r in fold_reports])),
+                "std": float(np.std([r["per_class"][key]["recall"] for r in fold_reports])),
+            },
+            "f1": {
+                "mean": float(np.mean([r["per_class"][key]["f1"] for r in fold_reports])),
+                "std": float(np.std([r["per_class"][key]["f1"] for r in fold_reports])),
+            },
+            "support": {
+                "mean": float(np.mean([r["per_class"][key]["support"] for r in fold_reports])),
+                "std": float(np.std([r["per_class"][key]["support"] for r in fold_reports])),
+            },
+        }
+
+    return summary
 
 def mean_reports_across_folds(fold_reports, labels):
     # simple mean of per-fold per-class precision/recall/f1 + macro_f1
@@ -234,110 +283,91 @@ def mean_reports_across_folds(fold_reports, labels):
 # ---------------- main ----------------
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--exp_dir", required=False, help="experiment dir (has config.json + fold_* dirs)")
-    p.add_argument("--ckpt", choices=["best", "last"], default="best")
-    p.add_argument("--model", choices=["baseline", "downstream", "hierarchical"], default="downstream")
-    p.add_argument("--folds", type=int, default=5, help="number of folds to run (default=5)")
-    p.add_argument("--out_dir", default=None, help="where to save results (default: <exp_dir>/eval_5fold)")
+    exp_dirs = ['baselines_hico_majority_vote',
+                'baselines_usfm_majority_vote',
+                'baselines_vit_small_majority_vote_2', ]
 
-    args = p.parse_args()
-    if not args.exp_dir:
-        args.exp_dir = '/l/users/alya.almsouti/checkpoints/baselines_vit_small_transformer_2'
-    cfg = load_json(os.path.join(args.exp_dir, "config.json"))
-    device = torch.device(cfg.get("device", "cuda" if torch.cuda.is_available() else "cpu"))
-     
+    for expdir in exp_dirs:
+        # try:
+            p = argparse.ArgumentParser()
+            p.add_argument("--exp_dir", required=False, help="experiment dir (has config.json + fold_* dirs)")
+            p.add_argument("--ckpt", choices=["best", "last"], default="best")
+            p.add_argument("--model", choices=["baseline", "downstream", "hierarchical"], default="baseline")
+            p.add_argument("--folds", type=int, default=5, help="number of folds to run (default=5)")
+            p.add_argument("--out_dir", default=None, help="where to save results (default: <exp_dir>/eval_5fold)")
 
-    # folds list: prefer fold_* dirs, else range(args.folds)
-    fold_dirs = [d for d in os.listdir(args.exp_dir) if re.match(r"^fold_\d+$", d)]
-    if fold_dirs:
-        folds = sorted(int(d.split("_")[1]) for d in fold_dirs)[: args.folds]
-    else:
-        folds = list(range(args.folds))
+            args = p.parse_args()
+            if not args.exp_dir:
+                args.exp_dir = f'/l/users/alya.almsouti/checkpoints/{expdir}'
+            cfg = load_json(os.path.join(args.exp_dir, "config.json"))
+            device = torch.device(cfg.get("device", "cuda" if torch.cuda.is_available() else "cpu"))
+            
 
-    labels = list(range(cfg.get("num_classes", 4)))
-    val_tf = build_transforms(cfg)
-
-    fold_reports = []
-    all_y, all_p = [], []
-    cm_sum = np.zeros((len(labels), len(labels)), dtype=np.int64)
-    out_dir = args.out_dir or os.path.join(args.exp_dir, "eval_5fold")
-    Path(out_dir).mkdir(parents=True, exist_ok=True)
-    for fold in folds:
-        print(f"\n=== fold {fold} ===")
-        val_loader = make_val_loader(fold, cfg, val_tf)
-
-        if args.model == "hierarchical":
-            mH = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_healthy_vs_not_2_vit_small_transformer', fold, device)
-            mB = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_blines_vs_not_2_vit_small_transformer', fold, device)
-            mC = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_consolidations_vs_not_2_vit_small_transformer', fold, device)
-            # mH = None
-            # mC = load_binary_model('/l/users/alya.almsouti/checkpoints/baselines_binary_cons_vit_small_weighted_pooling', fold, device)
-            # mB = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_baselines_vit_small_weighted_pooling', fold, device)
-
-            if mH is not None:
-                out_dir = '/home/alya.almsouti/Desktop/Thesis/VideoWise/hierarchical_results/3_models'
+            # folds list: prefer fold_* dirs, else range(args.folds)
+            fold_dirs = [d for d in os.listdir(args.exp_dir) if re.match(r"^fold_\d+$", d)]
+            if fold_dirs:
+                folds = sorted(int(d.split("_")[1]) for d in fold_dirs)[: args.folds]
             else:
-                out_dir = '/home/alya.almsouti/Desktop/Thesis/VideoWise/hierarchical_results/2_models'
-            y, p_ = run_val_hierarchical((mH, mB, mC), val_loader, device)
-        else:
-            model = load_model(args, cfg, fold, device)
-            ckpt_path = load_checkpoint(model, args.exp_dir, fold, args.ckpt, device)
-            print("loaded:", ckpt_path)
-            y, p_ = run_val_baseline_or_downstream(model, val_loader, device)
+                folds = list(range(args.folds))
 
-        rep = metrics_from_y_p(y, p_, labels)
-        fold_reports.append(rep)
-        all_y.append(y)
-        all_p.append(p_)
-        cm_sum += rep["cm"]
+            labels = list(range(cfg.get("num_classes", 4)))
+            val_tf = build_transforms(cfg)
 
-        # save per-fold
-        np.save(os.path.join(out_dir, f"fold_{fold}_cm.npy"), rep["cm"])
-        save_json(os.path.join(out_dir, f"fold_{fold}_metrics.json"), {
-            "macro_f1": rep["macro_f1"],
-            "support_total": rep["support_total"],
-            "per_class": rep["per_class"],
-        })
-        save_json(os.path.join(out_dir, f"fold_{fold}_classification_report.json"), rep["report_dict"])
+            fold_reports = []
+            out_dir = args.out_dir or os.path.join(args.exp_dir, "eval_5fold")
+            Path(out_dir).mkdir(parents=True, exist_ok=True)
 
-        print("macro_f1:", f"{rep['macro_f1']:.6f}")
+            for fold in folds:
+                print(f"\n=== fold {fold} ===")
+                val_loader = make_val_loader(fold, cfg, val_tf)
 
-    # aggregate (overall by concatenating predictions)
-    all_y = np.concatenate(all_y)
-    all_p = np.concatenate(all_p)
-    overall = metrics_from_y_p(all_y, all_p, labels)
+                if args.model == "hierarchical":
+                    mH = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_healthy_vs_not_2_vit_small_transformer', fold, device)
+                    mB = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_blines_vs_not_2_vit_small_transformer', fold, device)
+                    mC = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_consolidations_vs_not_2_vit_small_transformer', fold, device)
 
-    # simple mean across folds
-    mean_across_folds = mean_reports_across_folds(fold_reports, labels)
+                    if mH is not None:
+                        out_dir = '/home/alya.almsouti/Desktop/Thesis/VideoWise/hierarchical_results/3_models'
+                    else:
+                        out_dir = '/home/alya.almsouti/Desktop/Thesis/VideoWise/hierarchical_results/2_models'
+                    Path(out_dir).mkdir(parents=True, exist_ok=True)
 
-    # save aggregate
-    np.save(os.path.join(out_dir, "cm_sum_5fold.npy"), cm_sum)
-    np.save(os.path.join(out_dir, "cm_overall_concat.npy"), overall["cm"])
-    save_json(os.path.join(out_dir, "overall_concat_metrics.json"), {
-        "macro_f1": overall["macro_f1"],
-        "support_total": overall["support_total"],
-        "per_class": overall["per_class"],
-    })
-    save_json(os.path.join(out_dir, "overall_concat_classification_report.json"), overall["report_dict"])
-    save_json(os.path.join(out_dir, "mean_across_folds.json"), mean_across_folds)
+                    y, p_ = run_val_hierarchical((mH, mB, mC), val_loader, device)
+                else:
+                    model = load_model(args, cfg, fold, device)
+                    ckpt_path = load_checkpoint(model, args.exp_dir, fold, args.ckpt, device)
+                    print("loaded:", ckpt_path)
+                    maj_vote = False
+                    if args.model == 'baseline' and cfg['video_aggregator'] == 'majority_vote':
+                        maj_vote = True
+                    print('maj_vote', maj_vote)
+                    y, p_ = run_val_baseline_or_downstream(model, val_loader, device,maj_vote)
 
-    # quick readable txt
-    with open(os.path.join(out_dir, "summary.txt"), "w") as f:
-        f.write("=== 5-fold summary ===\n")
-        f.write(f"folds: {folds}\n\n")
-        f.write(f"macro_f1_mean_across_folds: {mean_across_folds['macro_f1_mean']:.6f}\n")
-        f.write(f"macro_f1_overall_concat:     {overall['macro_f1']:.6f}\n\n")
-        f.write("cm_sum_5fold:\n")
-        f.write(str(cm_sum) + "\n\n")
-        f.write("cm_overall_concat:\n")
-        f.write(str(overall["cm"]) + "\n")
+                rep = metrics_from_y_p(y, p_, labels)
+                fold_reports.append(rep)
 
-    print("\n=== DONE ===")
-    print("saved to:", out_dir)
-    print("macro_f1 (mean across folds):", f"{mean_across_folds['macro_f1_mean']:.6f}")
-    print("macro_f1 (overall concat):    ", f"{overall['macro_f1']:.6f}")
+                print(
+                    f"macro_f1: {rep['macro_f1']:.6f} | weighted_f1: {rep['weighted_f1']:.6f}"
+                )
 
+            # only one final file
+            cross_fold_summary = summarize_across_folds(fold_reports, labels)
+            cross_fold_summary["folds"] = folds
 
+            save_json(os.path.join(out_dir, "cross_fold_metrics.json"), cross_fold_summary)
+
+            print("\n=== DONE ===")
+            print("saved to:", os.path.join(out_dir, "cross_fold_metrics.json"))
+            print("macro_f1:", f"{cross_fold_summary['macro_f1']['mean']:.6f} ± {cross_fold_summary['macro_f1']['std']:.6f}")
+            print("weighted_f1:", f"{cross_fold_summary['weighted_f1']['mean']:.6f} ± {cross_fold_summary['weighted_f1']['std']:.6f}")
+        # except Exception as e:
+        #     print(e)
+        #     continue
 if __name__ == "__main__":
     main()
+
+
+
+     # mH = None
+            # mC = load_binary_model('/l/users/alya.almsouti/checkpoints/baselines_binary_cons_vit_small_weighted_pooling', fold, device)
+            # mB = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_baselines_vit_small_weighted_pooling', fold, device)

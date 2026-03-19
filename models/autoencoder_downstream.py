@@ -16,26 +16,22 @@ class DAE_Downstream(nn.Module):
         self.patch_agg = patch_agg
         
         self.video_aggregator = video_aggregator
-        if USE_VIT_BAKCBONE:
-             # print("CHANGED THE TENCODER JUST TO TEST")
-            self.encoder = timm.create_model("vit_small_patch16_224", pretrained=True, num_classes=0)
-            c_enc = 384
-        else:
-            self.encoder = VisionTransformerAutoencoder(
-                img_size=img_size,
-                patch_size=encoder_model_cfg["encoder"]["patch_size"],
-                embed_dim=encoder_model_cfg["encoder"]["embed_dim"],
-                depth=encoder_model_cfg["encoder"]["depth"],
-                num_heads=encoder_model_cfg["encoder"]["num_heads"],
-                mlp_ratio=encoder_model_cfg["encoder"]["mlp_ratio"],
-                decoder_embed_dim=encoder_model_cfg["decoder"]["embed_dim"],
-                decoder_depth=encoder_model_cfg["decoder"]["depth"],
-                decoder_num_heads=encoder_model_cfg["decoder"]["num_heads"],
-                with_decoder=False,
-                pretrained=encoder_model_cfg['use_imagenet_pretrained_weights'],
-                state_dict_path=state_dict_path
-            )
-            c_enc = encoder_model_cfg['encoder']['embed_dim']
+        use_imagenet_pretrained_weights = encoder_model_cfg.get('use_imagenet_pretrained_weights', False)
+        self.encoder = VisionTransformerAutoencoder(
+            img_size=img_size,
+            patch_size=encoder_model_cfg["encoder"]["patch_size"],
+            embed_dim=encoder_model_cfg["encoder"]["embed_dim"],
+            depth=encoder_model_cfg["encoder"]["depth"],
+            num_heads=encoder_model_cfg["encoder"]["num_heads"],
+            mlp_ratio=encoder_model_cfg["encoder"]["mlp_ratio"],
+            decoder_embed_dim=encoder_model_cfg["decoder"]["embed_dim"],
+            decoder_depth=encoder_model_cfg["decoder"]["depth"],
+            decoder_num_heads=encoder_model_cfg["decoder"]["num_heads"],
+            with_decoder=False,
+            pretrained=use_imagenet_pretrained_weights,
+            state_dict_path=state_dict_path
+        )
+        c_enc = encoder_model_cfg['encoder']['embed_dim']
 
         for p in self.encoder.parameters():
             p.requires_grad = False
