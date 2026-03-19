@@ -17,20 +17,32 @@ import cv2
 
 random.seed(42)
 class FrameDataset(Dataset):
-    def __init__(self,root_dir, patients_list, labels_df,transform=None):
+    def __init__(self,root_dir, patients_list, labels_df,label_col = None,transform=None):
         self.patient_vid_frame_ids_with_labels = []
 
         for row in labels_df.itertuples(index=False):
             patient_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
             if patient_id in patients_list:
-                id ,label = row.Patient_Zone_ID, row.label
-                frames_folder = os.listdir(os.path.join(root_dir, *id.split("_")))
+                id = row.Patient_Zone_ID
+                if label_col  == 'severity_label':
+                    label = row.severity_label
+                elif label_col == 'covid_label':
+                    label = row.covid_label
+                else:
+                    label = row.label
+
+                splits = id.split("_")
+                # frames_folder_dir = os.path.join(root_dir, *id.split("_"))
+                frames_folder_dir = os.path.join(root_dir, 'lus_frames', splits[1], splits[2])
+                frames_folder = os.listdir(frames_folder_dir)
                 for frame in frames_folder:
                     if frame == 'masks':
                         continue
                     frame_id = int(frame.split(".")[0].split("_")[-1])
                     id_with_frame =f'{id}_{frame_id}'
-                    frame_path = os.path.join(root_dir, *id.split("_"), frame)
+
+                    frame_path = os.path.join(frames_folder_dir, frame)
+                    
                     self.patient_vid_frame_ids_with_labels.append((id_with_frame, label, frame_path))
 
         random.shuffle(self.patient_vid_frame_ids_with_labels)  

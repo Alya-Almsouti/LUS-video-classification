@@ -26,9 +26,9 @@ class GroupedVideoDataset(Dataset):
     def __init__(self,root_dir, patients_list, labels_df, max_len, num_classes,transform=None,label_col=None, get_frames_chosen = False, masks = False, masks_df=None):
         self.patient_vid_ids_with_labels = []
         for row in labels_df.itertuples(index=False):
-            patient_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
+            # patient_id = '_'.join(row.Patient_Zone_ID.split("_")[:-1])
             # print("needs to be changed")
-            # patient_id = row.Patient_Zone_ID
+            patient_id = row.Patient_Zone_ID
             if patient_id in patients_list:
 
                 id, frames_path = row.Patient_Zone_ID, row.frames_path
@@ -60,10 +60,9 @@ class GroupedVideoDataset(Dataset):
 
         patient_zone_id, label, frames_path = self.patient_vid_ids_with_labels[idx]
         patient_zone_id_splits =patient_zone_id.split("_")
-
-        frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
+        # frames_folder = os.path.join(self.root_dir, *patient_zone_id_splits)
         # frames_folder = os.path.join(self.root_dir, frames_path.split('.')[0])
-        # frames_folder = os.path.join(self.root_dir, frames_path)
+        frames_folder = os.path.join(self.root_dir, frames_path)
         
         if self.masks:
             valid_masks_number = self.masks_df[self.masks_df['patient_zone_id'] == patient_zone_id]['mask_number'].tolist()
