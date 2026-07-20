@@ -311,14 +311,4 @@ The script reads `config.json` from the experiment directory automatically — n
 └── summary.csv
 ```
 
----
 
-## Two-Phase Training Schedule
-
-Training always starts with the backbone frozen (backbone LR = 0). After `probing_epochs` epochs the backbone is partially unfrozen:
-
-- `hico`: unfreezes `l4`, `l5`, `lf`, `linear` layers
-- `usfm` / ViT: unfreezes transformer blocks ≥ block 8
-- `resnet18`: unfreezes all layers
-
-The cosine LR scheduler is reinitialised at this point with `T_max = remaining_epochs`.
