@@ -12,7 +12,6 @@ import pandas as pd
 import torchvision.transforms.v2 as T 
 from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
-from torch.utils.data import DataLoader
 import cv2
 
 # hmbd4
@@ -251,68 +250,3 @@ class FixedMixStratifiedBatchSampler:
 
         self.epoch += 1
 
-
-
-if __name__ == "__main__":
-    from tqdm import tqdm
-    print("inside main")
-    splits_dir = '/home/alyaalmsouti/lungus_dataset/removed_healthy_for_unhealthy/5_fold/4_Classes'
-    root_dir='/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames'
-    labels_csv_path = os.path.join(splits_dir, 'data_patient_zone_with_labels.csv')
-    csv_file_path = os.path.join(splits_dir, 'splits.csv')
-    csv_file = pd.read_csv(csv_file_path)
-    labels_df = pd.read_csv(labels_csv_path)
-    cfg = {"img_size": 224}
-    val_transforms = T.Compose(
-            [
-                T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
-                T.Resize((cfg['img_size'], cfg['img_size']),interpolation=str_to_pil_interp('bicubic'),),
-                T.RandomApply([T.RandomResizedCrop(cfg['img_size'], scale=(0.7, 1.0))], p=0.8),
-                T.RandomHorizontalFlip(0.5),
-                T.RandomApply([T.RandomRotation(degrees=10)], p=0.8),
-                T.ToTensor(),
-                # T.Lambda(lambda x: add_speckle_noise(x) if random.random() < 0.8 else x),
-                T.Normalize(mean=torch.tensor(IMAGENET_DEFAULT_MEAN),std=torch.tensor(IMAGENET_DEFAULT_STD),),
-            ]
-        )
-    mask_paths_csv_path = '/home/alyaalmsouti/lungus_dataset/all_masks_with_clean_marked.csv'
-    mask_paths_df = pd.read_csv(mask_paths_csv_path)
-    mask_paths_df = mask_paths_df[mask_paths_df['valid']]
-    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
-        "/data/nvme1/alyaalmsouti/Lung_Database_Point",
-        "/home/alyaalmsouti/lungus_dataset/Lung_Database_Frames",
-        regex=False
-    )
-    mask_paths_df['mask_path'] = mask_paths_df['mask_path'].str.replace(
-        r"/z(\d+)/", r"/Z\1/", regex=True
-    )
-    mask_paths_df["mask_number"] = (
-        mask_paths_df["mask_path"]
-        .str.split("/")
-        .str[-1]
-        .str.split(".")
-        .str[0]
-        .astype(int)
-    )
-    for split in range(0, 5):
-        train_set_ids = csv_file[csv_file['split'] != split]['Patient_ID'].tolist()
-        val_set_ids = csv_file[csv_file['split'] == split]['Patient_ID'].tolist()
-        train_set = GroupedVideoDataset(root_dir,train_set_ids,labels_df, transform=val_transforms, masks = True, masks_df=mask_paths_df)
-        for tt in train_set:
-            continue
-
-
-        # train_loader = DataLoader(
-        #     train_set,
-        #     batch_size=2,
-        #     shuffle=True,
-        #     num_workers=1,
-        #     collate_fn=collate_videos,
-        #     pin_memory=True,
-        #     drop_last=False,
-        # )
-        # val loader
-        break
-        print(len(train_set))
-        print(len(val_set))
-        print('-'*70)

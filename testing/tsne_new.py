@@ -19,12 +19,10 @@ from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 from timm.data.transforms import str_to_pil_interp
 
 from video_datasets.dataset import GroupedVideoDataset, collate_videos
-from models.autoencoder_downstream import DAE_Downstream
-from models.multitask_model import YNetVideoModel
 from utils.train import configure_mask_df, build_loaders
 from models.model_baseline import Baseline
 from sklearn.metrics import confusion_matrix, classification_report
-from test_hierarchical import hierarchical_to_4class, bc_to_4class
+from testing.test_hierarchical import hierarchical_to_4class, bc_to_4class
 # ---------- helpers ----------
 
 def load_binary_model(exp_dir, fold, device):
@@ -96,31 +94,7 @@ def make_datasets_and_loaders(fold, cfg, train_tf, val_tf):
 
 
 def load_model(args, cfg, fold, device):
-    model_cfg = {
-        "encoder": {"patch_size": 16, "embed_dim": 768, "depth": 12, "num_heads": 12, "mlp_ratio": 4.0},
-        "decoder": {"embed_dim": 512, "depth": 8, "num_heads": 6},
-    }
-    if cfg.get("pretrained_model_path"):
-        config_path = f"{cfg['pretrained_model_path']}/config.json"
-        if os.path.exists(config_path):
-            pcfg = load_json(config_path)
-            model_cfg = pcfg.get("model_cfg", model_cfg)
-
-    pretrained_model_state_path = None
-    if cfg.get("pretrained_model_path"):
-        pretrained_model_state_path = f"{cfg['pretrained_model_path']}/fold_{fold}/best.pt"
-
-    if args.model == "downstream":
-        model = DAE_Downstream(
-            encoder_model_cfg=model_cfg,
-            embedding_dim=cfg["embedding_dim"],
-            num_classes=cfg["num_classes"],
-            img_size=cfg["img_size"],
-            freeze_backbone=cfg["freeze_backbone"],
-            state_dict_path=pretrained_model_state_path,
-            patch_agg=cfg.get("patch_aggregation", "cls"),
-        ).to(device)
-    elif args.model == 'baseline' or args.model == 'hierarchical':
+    if args.model == 'baseline' or args.model == 'hierarchical':
         model = Baseline(num_classes=cfg['num_classes'], backbone=cfg['backbone'], video_aggregator=cfg['video_aggregator'], hierarchical=cfg['hierarchical']).to(device)
     return model
 
@@ -149,7 +123,6 @@ def get_classifier(model, num_classes):
             if isinstance(m, nn.Linear) and getattr(m, "out_features", None) == 3
         ]
         return healthy_head[-1], pathalogical_head[-1]
-        # raise RuntimeError("No Linear classifier with out_features=num_classes found.")
     return linear_layers[-1]
 
 @torch.no_grad()
@@ -385,8 +358,6 @@ def extract_embeddings_frames(args, model, loader, cfg, device):
     model.eval()
     if args.model == 'baseline':
         frame_proj = model.projection_layer
-    else:
-        frame_proj = model.frame_proj
     feats_all, y_all, preds_all = [], [], []
     buf = {}
 
@@ -436,9 +407,6 @@ def tsne_and_plot(X, y, preds, out_png, title, max_points=20000, perp=40):
         idx = np.random.RandomState(42).choice(len(X), size=max_points, replace=False)
         X, y, preds = X[idx], y[idx], preds[idx]
 
-    # for preplexity in [10, 30, 70, 90]:
-
-    # out_png = '.'.join(out_png.split('.')[-1]) + f"_prep_{preplexity}.png"
     Z = TSNE(
         n_components=2, init="pca",
         perplexity=min(perp, max(5, len(X) // 50)),
@@ -452,8 +420,6 @@ def tsne_and_plot(X, y, preds, out_png, title, max_points=20000, perp=40):
         "#9467bd", "#8c564b", "#e377c2", "#7f7f7f"
     ]
     cmap = {c: colors[i % len(colors)] for i, c in enumerate(classes)}
-
-    # np.savez(out_png.replace(".png", "_coords.npz"), Z=Z, y=y, preds=preds)
 
     plt.figure(figsize=(6, 6))
     for c in classes:
@@ -482,7 +448,7 @@ def main():
     p.add_argument("--perplexity", type=float, default=40)
     p.add_argument("--max_points", type=int, default=20000)
     p.add_argument("--tsne_mode", choices=["video", "frame", "both"], default="video")
-    p.add_argument("--model", choices=["baseline", "downstream", "hierarchical"], default="downstream")
+    p.add_argument("--model", choices=["baseline", "hierarchical"], default="baseline")
     args = p.parse_args()
 
     if not args.exp_dir:
@@ -506,11 +472,6 @@ def main():
             model = load_model(args, cfg, fold, device)
             ckpt_path = load_checkpoint(model, args.exp_dir, fold, args.ckpt, device)
         else:
-            # mH = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_healthy_vs_not_2_vit_small_transformer', fold, device)
-            # mB = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_blines_vs_not_2_vit_small_transformer', fold, device)
-            # mC = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_consolidations_vs_not_2_vit_small_transformer', fold, device)
-
-
             mH = None
             mC = load_binary_model('/l/users/alya.almsouti/checkpoints/baselines_binary_cons_vit_small_weighted_pooling', fold, device)
             mB = load_binary_model('/l/users/alya.almsouti/checkpoints/binary_baselines_vit_small_weighted_pooling', fold, device)
@@ -572,7 +533,7 @@ def main():
                 d = np.load(val_npz_f)
                 X_va_f, y_va_f, p_va_f = d["X"], d["y"], d["preds"]
             else:
-                X_va_f, y_va_f, p_va_f = extract_embeddings_frames(args,model, val_loader, cfg, device)
+                X_va_f, y_va_f, p_va_f = extract_embeddings_frames(args, model, val_loader, cfg, device)
                 np.savez(val_npz_f, X=X_va_f, y=y_va_f, preds=p_va_f)
             tsne_and_plot(
                 X_va_f, y_va_f, p_va_f,

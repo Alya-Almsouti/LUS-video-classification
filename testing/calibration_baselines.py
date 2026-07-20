@@ -16,7 +16,6 @@ from tqdm import tqdm
 
 from video_datasets.dataset import GroupedVideoDataset, collate_videos
 from models.model_baseline import Baseline
-from models.autoencoder_downstream import DAE_Downstream
 
 is_baseline = False
 # EXP_DIR = "/l/users/alya.almsouti/checkpoints/baselines_vit_small_transformer_2"
@@ -76,13 +75,6 @@ def load_model(cfg, ckpt_path, device):
             video_aggregator=cfg["video_aggregator"],
             hierarchical=cfg.get("hierarchical", None),
         )
-    else:
-        model  = DAE_Downstream(encoder_model_cfg=cfg["model_cfg"],
-                                embedding_dim=cfg["embedding_dim"],
-                                num_classes=cfg["num_classes"],
-                                img_size=cfg["img_size"],
-                                freeze_backbone=cfg["freeze_backbone"],
-                                patch_agg=cfg["patch_aggregation"])
     ckpt = torch.load(ckpt_path, map_location=device, weights_only = True)
     model.load_state_dict(ckpt["model_state"], strict=True)
     model.to(device)

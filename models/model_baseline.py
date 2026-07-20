@@ -93,7 +93,7 @@ class Baseline(nn.Module):
         elif self.video_aggregator == 'majority_vote':
             self.head = nn.Linear(embedding_dim, num_classes)
         else:
-            print("Video Aggregator method is not defined")
+            raise ValueError(f"Unknown video_aggregator: {self.video_aggregator}")
 
 
     def _init_image_encoder(self, state_dict_path = None):
@@ -126,9 +126,9 @@ class Baseline(nn.Module):
             self.image_encoder = timm.create_model("vit_tiny_patch16_224",pretrained=True,num_classes=0)
 
 
-        print('Loaded Baseline model with backbone: ', self.backbone)
+
     
-    def enable_partial_fituning(self):
+    def enable_partial_finetuning(self):
         """Partially unfreeze the image ecoder"""
         if self.backbone == 'usfm':
             for name, module in self.image_encoder.blocks.named_children():
@@ -228,44 +228,3 @@ class Baseline(nn.Module):
 
 
 
-if __name__ == '__main__':
-    B, T, C, H, W = 4, 150, 3, 224, 224
-    x = torch.randn(B, T, C, H, W).cuda()
-    for backbone in ['hico', 'usfm', 'resnet18', 'vit_small']:
-
-        model = Baseline(
-            backbone=backbone,
-            video_aggregator='transformer',
-        ).cuda()
-        attn_mask = torch.ones(B, T, dtype=torch.long).cuda()
-        out = model(x, attn_mask)
-        print(out.shape)
-
-    
-    # for name, module in model.image_encoder.named_children():
-    #     num_params = sum(p.numel() for p in module.parameters())
-    # #     if name == 'blocks':
-    # #         for name2, module2 in model.image_encoder.blocks.named_children():
-    # #             num_params = sum(p.numel() for p in module2.parameters())
-
-    #     print(name)
-    #     print(f"Number of parameters in this layer: {num_params}")
-    # # print(model)
-    # # Count parameters
-    # img_params = sum(p.numel() for p in model.image_encoder.parameters())
-    # # trans_params = sum(p.numel() for p in model.transformer.parameters())
-    # total_params = sum(p.numel() for p in model.parameters())
-
-    # # print(f"Image Encoder Params: {img_params/1e6:.2f}M")
-    # # print(f"Transformer Params:   {trans_params/1e6:.2f}M")
-    # # print(f"Total Params:         {total_params/1e6:.2f}M")  
-
-    # total_params = sum(p.numel() for p in model.parameters())
-    # trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    # non_trainable_params = total_params - trainable_params
-
-    # print(f"Total Params:          {total_params/1e6:.2f}M")
-    # print(f"Trainable Params:      {trainable_params/1e6:.2f}M")
-    # print(f"Non-Trainable Params:  {non_trainable_params/1e6:.2f}M") 
-
-    

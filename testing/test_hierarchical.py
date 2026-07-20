@@ -1,5 +1,10 @@
-import os, json
+import os
+import sys
+import json
 import numpy as np
+
+# Allow running from repo root or from testing/
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pandas as pd
 import torch
 from torch.utils.data import DataLoader

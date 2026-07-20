@@ -15,7 +15,6 @@ from tqdm import tqdm
 
 from utils.train import configure_mask_df
 from video_datasets.dataset import GroupedVideoDataset, collate_videos
-from models.autoencoder_downstream import DAE_Downstream
 from models.model_baseline import Baseline
 from utils.vis_helpers import enable_attn_capture
 
@@ -273,22 +272,11 @@ def build_model(cfg: dict, exp_dir: str, fold: int, device: str, baseline: bool 
                          backbone=cfg['backbone'],
                          video_aggregator=cfg['video_aggregator'],
                          hierarchical=cfg['hierarchical'])
-    else:
-        model = DAE_Downstream(
-            encoder_model_cfg=cfg["model_cfg"],
-            embedding_dim=cfg["embedding_dim"],
-            num_classes=cfg["num_classes"],
-            img_size=cfg["img_size"],
-            freeze_backbone=cfg["freeze_backbone"],
-            patch_agg=cfg["patch_aggregation"],
-        )
     state = torch.load(ckpt, map_location="cpu", weights_only=True)
     model.load_state_dict(state["model_state"], strict=True)
     model = model.to(device).eval()
     if baseline:
         enable_attn_capture(model.image_encoder)
-    else:
-        enable_attn_capture(model.encoder)
     return model
 
 

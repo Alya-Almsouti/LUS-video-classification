@@ -144,21 +144,6 @@ def save_stats_on_val_train_metrics(best_val_metrics, corresponding_train_metric
     with open(train_summary_path, "w") as f:
         json.dump(train_summary_stats, f, indent=4)
 
-def apply_tgc(image, n_lines=4, sigma_strength=0.05):
-    """Simulate Time Gain Compensation"""
-    h, w = image.shape[1], image.shape[2]
-    y = torch.arange(0, h).float().unsqueeze(1).repeat(1, w)
-    tgc_filter = torch.zeros_like(y)
-
-    sigma = h / (n_lines - 1)
-    for i in range(n_lines):
-        darkness = abs(torch.randn(1).item() * sigma_strength)
-        mu = i * sigma
-        tgc_filter += torch.exp(-((y - mu) ** 2) / (2 * (sigma / 2) ** 2)) * darkness
-
-    tgc_filter = tgc_filter.unsqueeze(0).expand_as(image)
-    return image + tgc_filter
-
 def add_speckle_noise(tensor, mean=0.0, std=0.1):
     noise = torch.randn_like(tensor) * std
     return tensor + tensor * noise
