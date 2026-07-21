@@ -4,7 +4,7 @@ Official PyTorch implementation of **“Hierarchy-Aware and Anatomy-Guided Learn
 
 The repository supports four-class lung ultrasound video classification using a ViT frame encoder, transformer-based temporal aggregation, hierarchy-aware objectives, and optional pleural-line mask supervision.
 
-> **Research use only.** The models are not medical devices and must not be used for clinical diagnosis without further validation.
+> **Research use only.** 
 
 ## Links
 
