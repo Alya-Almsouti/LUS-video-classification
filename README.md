@@ -118,10 +118,6 @@ python testing/test_cv.py --exp_dir /path/to/experiment --fold 0
 └── testing/test_cv.py      # Cross-validation evaluation
 ```
 
-## Limitations
-
-The models were evaluated retrospectively on a limited dataset. Performance may vary across institutions, devices, operators, acquisition protocols, and patient populations. Attention maps are explanatory aids and should not be interpreted as causal clinical evidence.
-
 ## Citation
 
 ```bibtex
@@ -147,6 +143,3 @@ When using the data, also cite the original Stanford LUS dataset:
 }
 ```
 
-## License
-
-Add the selected software license for this repository. Dataset files and pretrained components may have separate terms.
