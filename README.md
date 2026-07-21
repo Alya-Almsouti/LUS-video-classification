@@ -1,314 +1,152 @@
-# LUS Video Classification
+# Hierarchy-Aware and Anatomy-Guided LUS Video Classification
 
-A PyTorch framework for classifying Lung Ultrasound (LUS) video clips into four severity classes using a unified `Baseline` model that supports multiple backbones and temporal aggregation strategies.
+Official PyTorch implementation of **“Hierarchy-Aware and Anatomy-Guided Learning for Lung Ultrasound Video Classification.”**
 
----
+The repository supports four-class lung ultrasound video classification using a ViT frame encoder, transformer-based temporal aggregation, hierarchy-aware objectives, and optional pleural-line mask supervision.
 
-## Overview
+> **Research use only.** The models are not medical devices and must not be used for clinical diagnosis without further validation.
 
-Each sample in the dataset is a sequence of ultrasound frames captured from a single patient-zone view. The task is 4-class severity classification:
+## Links
 
-| Class | Description |
-|-------|-------------|
-| 0 | Healthy (A-lines) |
-| 1 | B-lines |
-| 2 | Consolidations |
-| 3 | B-lines + Consolidations |
+- Paper: https://arxiv.org/abs/2607.17551
+- Model collection: https://huggingface.co/alyaalmsouti/LUS-classification
+- Pleural-line mask dataset: https://huggingface.co/datasets/alyaalmsouti/Pleural-Line-Segmentation-Masks
 
-The model encodes each frame independently with a pretrained image encoder, then aggregates the per-frame embeddings into a single video-level representation using a configurable temporal aggregator before classifying.
+## Classes
 
----
+| Label | Class |
+|---:|---|
+| `0` | Healthy / A-lines |
+| `1` | B-lines |
+| `2` | Consolidations |
+| `3` | B-lines + consolidations |
 
-## Repository Structure
+## Model Variants
 
-```
-├── main.py                         # Training entry point — edit CFG here
-├── models/
-│   ├── model_baseline.py           # Baseline model: all backbone + aggregator combos
-│   ├── image_encoder/
-│   │   ├── hico_image_encoder.py
-│   │   └── fpn.py
-│   └── usfm_image_encoder/
-│       ├── vision_transformer.py
-│       └── load_pretrained.py
-├── utils/
-│   ├── core.py                     # Metrics, checkpointing, seeding, noise helpers
-│   └── train.py                    # configure_mask_df, build_optimizer, build_scheduler
-├── video_datasets/
-│   └── dataset.py                  # GroupedVideoDataset, collate_videos, FixedMixStratifiedBatchSampler
-└── testing/
-    └── test_cv.py                  # Evaluation: all folds or single fold (--fold N)
-```
+| Variant | Mask supervision | Macro-F1 |
+|---|---|---:|
+| ViT-Small + Transformer baseline | None | 62.8 |
+| Block 7, 3 heads | Code index 7, corresponding to Block 8 in the paper | **65.7** |
+| Block 11, 3 heads | Code index 11, corresponding to Block 12 in the paper | 65.2 |
+| Block 11, 6 heads | Code index 11, corresponding to Block 12 in the paper | 62.8 |
 
----
+Values are mean percentages across five patient-level folds. See the paper for complete results and statistical analysis.
 
-## Dataset Structure
-
-The training script expects the dataset laid out as follows:
-
-```
-<dataset_root_dir>/
-├── Lung_Database_Frames/
-│   └── <frames_path_per_video>/    # one folder per patient-zone clip
-│       ├── frame_001.png
-│       ├── frame_002.png
-│       └── ...
-└── removed_healthy_from_unhealthy_new/
-    └── 5_fold/
-        └── 4_Classes/
-            ├── splits.csv                          # columns: Patient_ID, split (0–4)
-            └── data_patient_zone_with_labels.csv   # columns: Patient_Zone_ID, frames_path, label
-```
-
-`splits.csv` assigns each patient to one of 5 folds (0–4). The `split` column is used to build train/val sets per fold.
-
-`data_patient_zone_with_labels.csv` maps each patient-zone video to its folder path (relative to `frames_root`) and its class label (0–3).
-
-### Optional: Mask Supervision
-
-If using the mask-attention loss (`use_masks_loss.enabled = True`), you also need a masks CSV:
-
-```
-<dataset_root_dir>/masks_stuff/all_masks_with_clean_marked_with_inferenced_masks.csv
-```
-
-Columns: `patient_zone_id`, `mask_path`, `valid`, `mask_number`
-
----
-
-## Setup
-
-### Requirements
-
-```
-torch
-torchvision
-timm
-wandb
-pandas
-numpy
-scikit-learn
-tqdm
-python-dotenv
-Pillow
-opencv-python
-matplotlib
-```
-
-Install with:
+## Installation
 
 ```bash
-pip install torch torchvision timm wandb pandas numpy scikit-learn tqdm python-dotenv Pillow opencv-python matplotlib
+git clone https://github.com/Alya-Almsouti/LUS-video-classification.git
+cd LUS-video-classification
+
+python -m venv .venv
+source .venv/bin/activate
+pip install torch torchvision timm wandb pandas numpy scikit-learn \
+    tqdm python-dotenv Pillow opencv-python matplotlib
 ```
 
-### Environment / `.env`
+## Data
 
-Create a `.env` file at the repo root to select your machine's paths:
+The training data contain ultrasound frames and pleural-line masks. The frames originate from the open-access Stanford LUS dataset and are included in pre-extracted form to avoid repeating video preprocessing.
 
-```ini
-# .env
-MACHINE=machine108   # or HPC, or leave unset for default paths
+Typical structure:
+
+```text
+<dataset_root>/
+├── <patient_id>/
+│   └── <zone_id>/
+│       ├── frame files
+│       └── masks/
+│           └── masks/
+│               └── mask files
+├── split.csv
+├── data_patient_zone_with_labels.csv
+└── masks_info.csv
 ```
 
-Supported values for `MACHINE`:
+Required CSV files:
 
-| Value | `save_dir` | `dataset_root_dir` | `base_checkpoints_path` |
-|-------|------------|--------------------|-------------------------|
-| `HPC` | `/l/users/alya.almsouti/checkpoints` | `/l/users/alya.almsouti/` | `/l/users/alya.almsouti/` |
-| `machine108` | `/home/alyaalmsouti/VideoWise/checkpoints` | `/home/alyaalmsouti/lungus_dataset/` | *(empty)* |
-| *(default)* | `/data/alyaalmsouti/checkpoints` | `/data/alyaalmsouti/lungus_dataset/` | `/data/alyaalmsouti/` |
+- `split.csv`: `patientid`, `split`; defines patient-level cross-validation folds.
+- `data_patient_zone_with_labels.csv`: `Patient_Zone_ID`, `label`, `frames_path`; `frames_path` is relative to the dataset root and supports nested folders.
+- `masks_info.csv`: `patient_zone_id`, `valid`, `mask_path`, `annotator`; `annotator = -1` indicates a U-Net-generated mask that was reviewed and validated, while `0` to `3` indicate human annotators.
 
-The `.env` file is excluded from version control via `.gitignore`.
+See the dataset card for complete provenance and usage details.
 
-### Backbone Checkpoints
+## Training
 
-Pretrained checkpoints for `hico` and `usfm` backbones must be downloaded separately and placed at the paths below (or overridden in `CFG["state_dict_path"]`):
-
-| Backbone | Default path |
-|----------|-------------|
-| `hico` | `<base_checkpoints_path>/checkpoints/hico/best_model.pth` |
-| `usfm` | `<base_checkpoints_path>/checkpoints/usfm/USFM_latest.pth` |
-
-`resnet18` and `vit_small` / `vit_tiny` are downloaded automatically from torchvision / timm.
-
----
-
-## Running Training
+Set the dataset paths and experiment options in `main.py`, then run:
 
 ```bash
 python main.py
 ```
 
-All configuration lives in the `CFG` dict at the top of the file — edit it directly before running.
-
----
-
-## Configuration Reference (`CFG`)
-
-### WandB
-
-| Key | Type | Description |
-|-----|------|-------------|
-| `use_wandb` | `bool` | Enable WandB logging |
-| `project` | `str` | WandB project name |
-
-### Model
-
-| Key | Options | Description |
-|-----|---------|-------------|
-| `backbone` | `"hico"`, `"usfm"`, `"resnet18"`, `"vit_small"`, `"vit_tiny"` | Image encoder. `hico` = pretrained ResNet USCL; `usfm` = pretrained ViT; `resnet18` = ImageNet ResNet-18; `vit_small` / `vit_tiny` = pretrained via timm |
-| `video_aggregator` | `"transformer"`, `"mean_pooling"`, `"weighted_pooling"`, `"majority_vote"` | How per-frame embeddings are combined. `transformer` adds a CLS token and self-attention; `mean_pooling` averages all frames; `weighted_pooling` learns a soft attention weight per frame; `majority_vote` classifies each frame individually |
-| `embedding_dim` | `int` | Projection dimension after the backbone (default `512`) |
-
-### Hierarchical Mode (optional)
-
-```python
-"hierarchical": None   # disabled (default)
-
-# or enable:
-"hierarchical": {"alpha_binary": 2, "alpha_subtype": 1}
-```
-
-When enabled, the model adds a binary head (healthy vs. unhealthy) and a subtype head (B-lines / Consolidations / Both). The total loss is `alpha_binary * loss_binary + alpha_subtype * loss_subtype`. The final 4-class prediction is assembled by combining both heads: healthy binary → class 0; unhealthy subtype → classes 1/2/3.
-
-### Mask-Attention Loss (optional, ViT backbones only)
+Mask supervision is configured in `CFG["use_masks_loss"]`:
 
 ```python
 "use_masks_loss": {
-    "enabled": False,        # set True to activate
-    "weight": 2.0,           # multiplier on the attention loss term
-    "heads": (0, 1, 2),      # which ViT attention heads to supervise
-    "block_index": 11,       # which ViT block to capture attention from
-    "smoothing_eps": 0.1,    # label smoothing applied to the KL target
+    "enabled": True,
+    "weight": 2.0,
+    "heads": (0, 1, 2),
+    "block_index": 7,
+    "smoothing_eps": 0.1,
 }
-"mask_paths_csv_path": "<path to masks CSV>"
 ```
 
-Requires `backbone` to be a ViT (`vit_small` or `vit_tiny`). Will raise `ValueError` otherwise. Skipped automatically when `video_aggregator` is `majority_vote`.
-
-### Data
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `splits_dir` | *(machine-specific)* | Directory containing `splits.csv` and `data_patient_zone_with_labels.csv` |
-| `frames_root` | *(machine-specific)* | Root directory of per-video frame folders |
-| `n_splits` | `5` | Number of cross-validation folds |
-| `img_size` | `224` | Input image size (height = width) |
-| `num_classes` | `4` | Number of output classes |
-| `max_len` | `150` | Maximum frames per video; longer videos are subsampled via Gaussian-weighted sampling |
-| `batch_size` | `2` | Batch size |
-| `equal_batches` | `False` | Use `FixedMixStratifiedBatchSampler` to ensure equal class counts per batch |
-| `target_per_epoch` | `200` | Samples per class per epoch (used when `equal_batches=True`) |
-
-### Training
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `device` | `"cuda:0"` | PyTorch device string |
-| `epochs` | `100` | Max training epochs per fold |
-| `learning_rate` | `1e-5` | Learning rate for head / temporal aggregator |
-| `backbone_learning_rate` | `5e-6` | Learning rate for backbone (activated at `probing_epochs`) |
-| `weight_decay` | `0.01` | AdamW weight decay |
-| `probing_epochs` | `3` | Epochs to train with backbone frozen before partial fine-tuning |
-| `patience` | `20` | Early stopping patience (epochs without val F1 improvement) |
-| `label_smoothing` | `0.1` | CrossEntropyLoss label smoothing |
-| `seed` | `42` | Global random seed |
-
-### Resuming a Run
-
-```python
-"resume": "/path/to/checkpoints/<exp_name>",   # path to an existing experiment directory
-"resume_run_id": "<wandb_run_id>",             # WandB run ID to resume logging into
-```
-
-The script will detect the latest completed fold under `resume` and continue from there.
-
----
-
-## Outputs
-
-All outputs are written to `<save_dir>/<exp_name>/`:
-
-```
-<save_dir>/<exp_name>/
-├── config.json                    # Full CFG snapshot saved before training
-├── final_metrics.json             # Mean ± std of val metrics across completed folds
-├── final_metrics_train.json       # Same for train metrics
-└── fold_0/
-    ├── last.pt                    # Checkpoint from the last epoch
-    ├── best.pt                    # Checkpoint from the best val F1 epoch
-    ├── best_val_metrics.json      # Val metrics at the best epoch
-    ├── corr_train_metrics.json    # Train metrics at the same epoch
-    ├── val_confusion_matrix_norm.png
-    └── train_confusion_matrix_norm.png
-```
-
-Metrics reported per epoch: `loss`, `loss_cls`, `balanced_acc`, `f1_macro`, `f1_weighted`, `confusion_matrix`, `confusion_matrix_norm`. When mask loss is enabled, `loss_mask` is also reported.
-
----
-
-## Model Weights & Dataset
-
-Pretrained model checkpoints and the dataset are hosted on Hugging Face. Add the links here once available:
-
-- **Model checkpoints**: `https://huggingface.co/alyaalmsouti/LUS-classification/blob/main/README.md`
-- **Dataset**: `https://huggingface.co/datasets/alyaalmsouti/Pleural-Line-Segmentation-Masks/tree/main`
-
-Download the checkpoints and place them under your `save_dir` following the expected layout:
-
-```
-<save_dir>/
-└── <exp_name>/
-    ├── config.json
-    ├── fold_0/
-    │   └── best.pt
-    ├── fold_1/
-    │   └── best.pt
-    ...
-```
-
-The dataset frames should be placed at `frames_root` and the split CSVs at `splits_dir` as described in the Dataset Structure section above.
-
----
+The code uses zero-based block indices: `7` corresponds to Block 8 in the paper, and `11` corresponds to Block 12.
 
 ## Evaluation
 
-There is a single evaluation script — `testing/test_cv.py` — that handles both cross-fold and single-fold evaluation.
-
-### Evaluate all 5 folds (cross-fold)
+Evaluate all folds:
 
 ```bash
-python testing/test_cv.py --exp_dir /path/to/checkpoints/<exp_name>
+python testing/test_cv.py --exp_dir /path/to/experiment
 ```
 
-### Evaluate a single fold
+Evaluate a single fold:
 
 ```bash
-python testing/test_cv.py --exp_dir /path/to/checkpoints/<exp_name> --fold 0
+python testing/test_cv.py --exp_dir /path/to/experiment --fold 0
 ```
 
-### Evaluate the train split instead of val
+## Repository Structure
 
-```bash
-python testing/test_cv.py --exp_dir /path/to/checkpoints/<exp_name> --set train
+```text
+├── main.py                 # Training and configuration
+├── main_baselines_final.py # Baseline experiments
+├── models/                 # Frame encoders and temporal models
+├── video_datasets/         # Dataset and sampling code
+├── utils/                  # Training, metrics, and checkpoints
+└── testing/test_cv.py      # Cross-validation evaluation
 ```
 
-### Override device
+## Limitations
 
-```bash
-python testing/test_cv.py --exp_dir /path/to/checkpoints/<exp_name> --device cpu
+The models were evaluated retrospectively on a limited dataset. Performance may vary across institutions, devices, operators, acquisition protocols, and patient populations. Attention maps are explanatory aids and should not be interpreted as causal clinical evidence.
+
+## Citation
+
+```bibtex
+@article{almsouti2026hierarchy,
+  title={Hierarchy-Aware and Anatomy-Guided Learning for Lung Ultrasound Video Classification},
+  author={Almsouti, Alya and Mecharbat, Lotfi and Aboukhater, Noha and Alabrach, Yousef and Anwar, Siddiq and Kumar, Andre and Almakky, Ibrahim and Yaqub, Mohammad},
+  journal={arXiv preprint arXiv:2607.17551},
+  year={2026}
+}
 ```
 
-The script reads `config.json` from the experiment directory automatically — no manual path editing needed. Outputs are written to `<exp_dir>/<set>_results/`:
+When using the data, also cite the original Stanford LUS dataset:
 
+```bibtex
+@article{kumar2025lungdatabase,
+  title={Creation of an Open-Access Lung Ultrasound Image Database For Deep Learning and Neural Network Applications},
+  author={Kumar, Andre and Nandakishore, Pawan and Gordon, Alexandra June and Baum, Evan and Madhok, Jai and Duanmu, Youyou and Kugler, John},
+  journal={medRxiv},
+  year={2025},
+  doi={10.1101/2025.05.09.25327337},
+  url={https://www.medrxiv.org/content/10.1101/2025.05.09.25327337v1},
+  note={Preprint (not peer-reviewed)}
+}
 ```
-<exp_name>/<set>_results/
-├── fold_0/
-│   ├── predictions_fold_0.csv      # per-sample patient_zone_id, label, prediction
-│   ├── metrics.txt                 # accuracy, balanced-acc, F1, classification report
-│   └── confusion_matrix_norm.png
-├── summary.json                    # mean ± std across all evaluated folds
-└── summary.csv
-```
 
+## License
 
+Add the selected software license for this repository. Dataset files and pretrained components may have separate terms.
